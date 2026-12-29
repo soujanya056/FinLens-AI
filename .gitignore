@@ -1,0 +1,173 @@
+# ==============================================================================
+# FinLens AI — .gitignore
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Environment variables & secrets (keep .env.example tracked)
+# ------------------------------------------------------------------------------
+.env
+.env.*
+*.env
+!.env.example
+secrets/
+credentials.json
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# ------------------------------------------------------------------------------
+# Python — virtual environments, bytecode, packaging, caches & test coverage
+# ------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+venv.bak/
+env.bak/
+.python-version
+/build/
+develop-eggs/
+/dist/
+downloads/
+eggs/
+.eggs/
+/lib/
+/lib64/
+/parts/
+sdist/
+/var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.cover
+.hypothesis/
+.tox/
+.nox/
+.ipynb_checkpoints/
+
+# ------------------------------------------------------------------------------
+# Frontend / Node.js — dependencies, build outputs & coverage
+# ------------------------------------------------------------------------------
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/build/
+frontend/coverage/
+coverage/
+.vite/
+.parcel-cache/
+.next/
+.nuxt/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+.pnpm-store/
+
+# ------------------------------------------------------------------------------
+# IDEs & editors
+# ------------------------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.sublime-workspace
+*.sublime-project
+*.code-workspace
+
+# ------------------------------------------------------------------------------
+# Operating system files
+# ------------------------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+Desktop.ini
+$RECYCLE.BIN/
+
+# ------------------------------------------------------------------------------
+# Logs & temporary files
+# ------------------------------------------------------------------------------
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.pid
+*.seed
+*.pid.lock
+
+# ------------------------------------------------------------------------------
+# Uploaded financial statements & private user data
+# ------------------------------------------------------------------------------
+uploads/
+backend/uploads/
+data/uploads/
+data/raw/
+data/processed/
+data/private/
+storage/
+user_data/
+private/
+bank_statements/
+statements/
+
+# Block common statement/export formats outside synthetic test fixtures
+*.pdf
+*.csv
+*.xlsx
+*.xls
+*.ofx
+*.qfx
+*.qbo
+
+# Keep safe, synthetic test fixtures tracked (NEVER store real financial data)
+!tests/fixtures/
+!tests/fixtures/**/*.csv
+!tests/fixtures/**/*.pdf
+!tests/fixtures/**/*.xlsx
+!tests/fixtures/**/*.xls
+
+# ------------------------------------------------------------------------------
+# Local database files & volumes
+# ------------------------------------------------------------------------------
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sql.gz
+*.dump
+*.backup
+postgres_data/
+pgdata/
+.postgres/
