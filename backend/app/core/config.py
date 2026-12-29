@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = Field(default=None)
     upload_dir: str = Field(default="./uploads")
     max_upload_size_mb: int = Field(default=10, ge=1, le=100)
+    default_currency: str = Field(default="INR", min_length=3, max_length=8)
 
     @field_validator("database_url")
     @classmethod
