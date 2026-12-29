@@ -1,85 +1,35 @@
 # FinLens AI
 
-**An AI-powered financial document intelligence platform** — currently in fresh repository initialization for a clean, modular rebuild.
+**An AI-powered financial document intelligence platform** — Phase 1 full-stack foundation (React + TypeScript, FastAPI, PostgreSQL, SQLAlchemy 2.x, Alembic, and Docker Compose).
 
 ---
 
-## Project Overview
+## Project Description
 
-FinLens AI is designed to ingest bank statements in multiple formats, extract and normalize financial transactions, accurately separate credits and debits, analyze spending patterns, detect unusual transactions, and present insights through interactive dashboards and an optional AI assistant backed by PostgreSQL.
-
-This repository is a clean rebuild focused on engineering rigor, financial data accuracy, testability, and security.
+FinLens AI is designed to extract transactions from bank statements (PDF, CSV, Excel, and supported images), normalize and categorize records, accurately separate `CREDIT` and `DEBIT` transactions using `Decimal` precision, detect unusual spending patterns (anomaly detection), present interactive dashboards, and offer an optional Gemini AI assistant grounded in deterministically computed financial data.
 
 ---
 
-## Problem Statement
+## Architecture Overview
 
-Personal and small-business bank statements arrive in inconsistent layouts across PDFs, spreadsheets, CSV exports, and scanned images. Manually cleaning, categorizing, reconciling credits versus debits, and spotting unusual spending is slow and error-prone. Naive AI-only wrappers compound the problem by letting LLMs perform arithmetic, leading to unreliable financial totals.
+See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram and component breakdown.
 
-FinLens AI addresses this by pairing deterministic data extraction, normalization, and decimal-precision accounting logic with targeted ML-based anomaly detection and optional LLM-assisted Q&A.
-
----
-
-## Key Objectives
-
-- Parse bank statements accurately across PDF, CSV, Excel, and supported image formats.
-- Normalize descriptions and categorize transactions consistently.
-- Enforce explicit `CREDIT` and `DEBIT` separation using `Numeric`/`Decimal` amounts.
-- Keep all deterministic financial calculations outside the LLM.
-- Surface unusual transactions and spending patterns accurately as **anomaly detection** (not fraud detection).
-- Store financial data securely in a normalized PostgreSQL schema.
-- Build incrementally with automated tests and CI checks at every major milestone.
-
----
-
-## Planned Features
-
-> **Status:** All features below are currently **planned** and not yet implemented.
-
-- **Document Ingestion & Extraction (Planned):** Upload and extract structured transaction rows from PDF, CSV, Excel, and supported image bank statements.
-- **Normalization & Categorization (Planned):** Clean merchant/narration text, deduplicate entries, and categorize transactions.
-- **Accurate Credit/Debit Accounting (Planned):** Explicitly classify each transaction as `CREDIT` or `DEBIT` using fixed-precision `Decimal` arithmetic (`Numeric` in PostgreSQL).
-- **Anomaly Detection & Spending Analytics (Planned):** Identify unusual transaction amounts and spending deviations using statistical and Scikit-learn methods (described strictly as anomaly detection, not fraud detection).
-- **Interactive Dashboards (Planned):** Visualize cash flow, category breakdowns, monthly trends, and flagged anomalies.
-- **AI Financial Assistant (Planned):** Optional Gemini-powered assistant for natural-language questions grounded in structured, deterministically computed financial data.
-- **Secure Storage & Migrations (Planned):** Normalized PostgreSQL database managed with SQLAlchemy and Alembic migrations.
+- **Frontend (`frontend/`):** React 19, TypeScript (strict mode), Vite, Tailwind CSS, React Router, Axios, TanStack Query, Lucide React.
+- **Backend (`backend/`):** Python 3.11+, FastAPI, Uvicorn, Pydantic Settings, SQLAlchemy 2.x, Alembic, Psycopg 3, Pytest, HTTPX.
+- **Database (`docker-compose.yml`):** PostgreSQL 16 (`finlens_ai`) with persistent named volume and localhost-only port binding (`127.0.0.1:5432`) for local development.
+- **Core Principles:** Deterministic financial calculations outside any LLM, `Numeric`/`Decimal` amounts, explicit `CREDIT`/`DEBIT` separation, honest anomaly detection terminology (not fraud detection), and no SQLite fallback for PostgreSQL.
 
 ---
 
 ## Technology Stack
 
-### Frontend *(Planned)*
-- React
-- TypeScript
-- Vite
-- Tailwind CSS
-- Recharts
-- React Router
-- TanStack Query
-
-### Backend *(Planned)*
-- Python
-- FastAPI
-- Pydantic
-- SQLAlchemy
-- Alembic
-
-### Database *(Planned)*
-- PostgreSQL
-- Normalized relational schema
-- `Numeric` / `Decimal` financial amounts
-- Explicit `CREDIT` and `DEBIT` transaction types
-
-### AI / ML *(Planned)*
-- Pandas
-- NumPy
-- Scikit-learn
-- Gemini API (optional AI assistance)
-
-### Infrastructure & Quality *(Planned)*
-- Docker & Docker Compose
-- Pytest
-- GitHub Actions
+| Layer | Implemented (Phase 1) | Planned (Future Phases) |
+| --- | --- | --- |
+| Frontend | React, TypeScript, Vite, Tailwind CSS, React Router, Axios, TanStack Query, Lucide React, Vitest | Recharts dashboards, statement upload UI, transaction tables, AI chat |
+| Backend | FastAPI, Uvicorn, Pydantic Settings, SQLAlchemy 2.x, Alembic, Psycopg 3, Pytest, HTTPX | Statement parsing (PDF/CSV/Excel/images), categorization, analytics APIs |
+| Database | PostgreSQL 16, `system_metadata` starter table, Alembic revision `0001_initial_system_metadata` | Normalized financial schema with `Numeric` amounts and `CREDIT`/`DEBIT` types |
+| AI / ML | — | Pandas, NumPy, Scikit-learn (anomaly detection), optional Gemini API |
+| Infra / CI | Docker Compose (PostgreSQL + Backend), Dockerfile | GitHub Actions CI |
 
 ---
 
@@ -87,73 +37,183 @@ FinLens AI addresses this by pairing deterministic data extraction, normalizatio
 
 ```text
 FinLens-AI/
-├── frontend/        # React + TypeScript + Vite web application (planned)
-├── backend/         # FastAPI backend, parsing, analytics & AI services (planned)
-├── database/        # PostgreSQL schema, migrations & seeds (planned)
-├── tests/           # Automated tests and safe synthetic fixtures (planned)
-├── docs/            # Architecture diagrams and technical documentation (planned)
-├── .env.example     # Environment variable template (no real secrets)
-├── .gitignore       # Excludes secrets, uploads, caches, builds, and local DBs
-└── README.md        # Project overview and setup documentation
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   │   ├── components/      # Reusable Header, Sidebar, StatusBadge, Loading/Error/Empty states
+│   │   ├── hooks/           # TanStack Query health hooks
+│   │   ├── layouts/         # Responsive AppLayout shell
+│   │   ├── pages/           # 7 pages (Dashboard + 6 clean placeholders / settings)
+│   │   ├── services/        # Centralized Axios API client & health service
+│   │   ├── test/            # Vitest setup and component tests
+│   │   ├── types/           # TypeScript interfaces
+│   │   ├── utils/           # Lightweight helpers
+│   │   ├── App.tsx
+│   │   ├── index.css
+│   │   └── main.tsx
+│   ├── index.html
+│   ├── package.json
+│   ├── tsconfig.json
+│   └── vite.config.ts
+├── backend/
+│   ├── alembic/             # Migration environment & initial revision
+│   ├── app/
+│   │   ├── api/routes/      # Health endpoints (/api/v1/health, /api/v1/health/db)
+│   │   ├── core/            # Pydantic Settings configuration
+│   │   ├── db/              # SQLAlchemy Base, engine, session & dependency
+│   │   ├── models/          # Minimal SystemMetadata model
+│   │   ├── schemas/         # Pydantic response models
+│   │   ├── services/        # Database health check service
+│   │   ├── utils/
+│   │   └── main.py          # FastAPI app factory & CORS
+│   ├── tests/               # Unit tests & live PostgreSQL integration test
+│   ├── alembic.ini
+│   ├── Dockerfile
+│   ├── pytest.ini
+│   └── requirements.txt
+├── database/                # Reserved for future DB scripts/notes
+├── docs/
+│   └── architecture.md      # Phase 1 Mermaid architecture diagram
+├── tests/                   # Reserved for future cross-stack/synthetic fixtures
+├── docker-compose.yml
+├── .env.example
+├── .gitignore
+└── README.md
 ```
 
 ---
 
-## Local Setup Instructions
+## Prerequisites
 
-> **Note:** Application code, dependency manifests, and Docker configuration have not been added yet. Steps marked *(Planned)* will become runnable as each layer is implemented.
+- **Git**
+- **Docker Desktop** (for PostgreSQL 16 and optional containerized backend)
+- **Python 3.11+** (for running FastAPI locally outside Docker)
+- **Node.js 20+** and **npm** (for running Vite / React locally)
 
-### Prerequisites
-- Git
-- Python 3.11+ *(Planned — backend setup pending)*
-- Node.js 20+ *(Planned — frontend setup pending)*
-- PostgreSQL 15+ or Docker Desktop *(Planned — database setup pending)*
+---
 
-### 1. Clone the repository *(Available once pushed to GitHub)*
-```powershell
-git clone <YOUR_GITHUB_REPOSITORY_URL>
-cd FinLens-AI
-```
+## Local Setup (Windows PowerShell)
 
-### 2. Configure environment variables *(Available now)*
+### 1. Environment Setup
+
+Copy the template and replace placeholder values with your own local credentials:
+
 ```powershell
 Copy-Item .env.example .env
 ```
-Update `.env` with your local PostgreSQL credentials, a strong random `SECRET_KEY`, and (optionally) a `GEMINI_API_KEY`. Never commit `.env` to Git.
 
-### 3. Backend setup *(Planned)*
-Not yet implemented. FastAPI dependencies, virtual environment setup, and Alembic migrations will be documented here once `backend/` is initialized.
+Required variables in `.env`:
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`
+- `DATABASE_URL` (matching `postgresql+psycopg://USER:PASSWORD@localhost:5432/finlens_ai`)
+- `SECRET_KEY`
+- `VITE_API_BASE_URL=http://localhost:8000` (read automatically by Vite from the repo root)
 
-### 4. Frontend setup *(Planned)*
-Not yet implemented. Vite + React installation and dev server commands will be documented here once `frontend/` is initialized.
+Never commit `.env` or real credentials.
 
-### 5. Database & Docker setup *(Planned)*
-Not yet implemented. PostgreSQL schema initialization and `docker compose` instructions will be documented here once `database/` and container configs are added.
+### 2. Start PostgreSQL
 
-### 6. Running tests *(Planned)*
-Not yet implemented. Pytest commands and synthetic fixture guidelines will be added as tests are built under `tests/`.
+```powershell
+docker compose up -d db
+```
+
+To verify health:
+
+```powershell
+docker compose ps
+```
+
+*(Optional)* To run both PostgreSQL and the backend in Docker (automatically runs `alembic upgrade head` on startup):
+
+```powershell
+docker compose up -d --build
+```
+
+### 3. Backend Setup (Local Python)
+
+```powershell
+cd backend
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+alembic upgrade head
+python -m uvicorn app.main:app --reload --port 8000
+```
+
+Endpoints:
+- Root: `http://localhost:8000/`
+- API health: `http://localhost:8000/api/v1/health`
+- Database health: `http://localhost:8000/api/v1/health/db`
+- Interactive docs: `http://localhost:8000/docs`
+
+### 4. Frontend Setup
+
+In a separate terminal:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+App URL: `http://localhost:5173`
 
 ---
 
-## Engineering & Security Principles
+## Testing & Verification Commands
 
-- **No LLM arithmetic:** Deterministic financial calculations are always computed in Python/SQL using `Decimal` / `Numeric`.
-- **Explicit transaction polarity:** Credits and debits are modeled explicitly (`CREDIT` / `DEBIT`), never inferred ambiguously.
-- **Honest ML terminology:** Unusual spending flags are described as **anomaly detection**, never as guaranteed fraud detection.
-- **Simple architecture:** Modular monolith first — no unnecessary microservices.
-- **Data privacy:** Real bank statements, personal financial records, uploaded files, and secrets must never be committed to this repository. Only synthetic data may be placed in `tests/fixtures/`.
+### Backend (from `backend/`)
+
+Unit tests (API routes, configuration validation, mocked DB failure handling):
+
+```powershell
+pytest -m "not integration"
+```
+
+Live PostgreSQL integration test (requires running PostgreSQL):
+
+```powershell
+pytest -m integration
+```
+
+### Frontend (from `frontend/`)
+
+TypeScript strict type check:
+
+```powershell
+npm run typecheck
+```
+
+Unit/component tests (Vitest + Testing Library):
+
+```powershell
+npm test
+```
+
+Production build check (runs `tsc --noEmit && vite build`):
+
+```powershell
+npm run build
+```
 
 ---
 
-## Development Status
+## Current Implementation Status
 
-| Phase | Status |
+| Feature | Status |
 | --- | --- |
-| Repository initialization, `.gitignore`, `.env.example`, `README.md` | In progress |
-| GitHub repository setup & initial commit | Pending review |
-| Database schema & migrations (`database/`) | Planned |
-| FastAPI backend & document ingestion (`backend/`) | Planned |
-| Analytics & anomaly detection pipeline | Planned |
-| React + TypeScript dashboard (`frontend/`) | Planned |
+| Repository structure, `.gitignore`, `.env.example`, `README.md` | Implemented |
+| Architecture diagram (`docs/architecture.md`) | Implemented |
+| React + TypeScript + Vite + Tailwind app shell & 7 routes | Implemented |
+| Centralized Axios client & TanStack Query health integration | Implemented |
+| FastAPI app factory, CORS, Pydantic Settings | Implemented |
+| `GET /`, `GET /api/v1/health`, `GET /api/v1/health/db` | Implemented |
+| SQLAlchemy 2.x PostgreSQL engine & Alembic initial migration | Implemented |
+| Docker Compose (`db` + `backend`) | Implemented |
+| Backend unit tests & live DB integration test scaffold | Implemented |
+| Frontend Vitest component tests | Implemented |
+| Bank statement extraction (PDF/CSV/Excel/images) | Planned |
+| Normalized financial schema (`Numeric`, `CREDIT`/`DEBIT`) | Planned |
+| Analytics dashboards & Recharts visualizations | Planned |
+| Anomaly detection pipeline (Scikit-learn) | Planned |
 | Optional Gemini AI assistant | Planned |
-| Docker & GitHub Actions CI | Planned |
+| GitHub Actions CI | Planned |
