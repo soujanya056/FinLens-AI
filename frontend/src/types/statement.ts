@@ -17,6 +17,9 @@ export interface StatementUploadItem {
   statement_id: string | null;
   filename: string;
   status: StatementStatus;
+  extraction_mode?: string | null;
+  opening_balance?: string | null;
+  closing_balance?: string | null;
   total_transactions: number;
   warnings_count: number;
   warnings: ValidationWarning[];
@@ -40,6 +43,9 @@ export interface StatementDetail {
   total_transactions: number;
   warnings_count: number;
   validation_warnings: ValidationWarning[];
+  extraction_mode?: string | null;
+  opening_balance?: string | null;
+  closing_balance?: string | null;
   extraction_error: string | null;
   created_at: string;
   updated_at: string;
@@ -52,6 +58,8 @@ export interface StatementListResponse {
   page_size: number;
   total_pages: number;
 }
+
+export type CategorizationMethod = "rule" | "manual" | "ai" | "uncategorized";
 
 export interface TransactionRecord {
   id: string;
@@ -67,6 +75,9 @@ export interface TransactionRecord {
   balance: string | null;
   currency: string;
   category: string | null;
+  categorization_method: CategorizationMethod;
+  categorization_confidence: string | null;
+  is_category_confirmed: boolean;
   is_duplicate: boolean;
   created_at: string;
 }

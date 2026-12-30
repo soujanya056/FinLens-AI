@@ -13,12 +13,14 @@ _PARSER_REGISTRY: dict[str, type[BaseStatementParser]] = {
 }
 
 
-def get_parser(file_type: str) -> BaseStatementParser:
+def get_parser(file_type: str, **kwargs: object) -> BaseStatementParser:
     """Return a parser instance for the normalized file type (e.g. 'pdf', 'csv', 'xlsx', 'xls')."""
     normalized = file_type.lower().lstrip(".")
     parser_cls = _PARSER_REGISTRY.get(normalized)
     if parser_cls is None:
         raise ExtractionError(f"No parser registered for file type '{normalized}'.")
+    if normalized == "pdf" and kwargs:
+        return parser_cls(**kwargs)  # type: ignore[arg-type]
     return parser_cls()
 
 

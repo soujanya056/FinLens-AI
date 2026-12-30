@@ -73,6 +73,30 @@ function formatStatusLabel(status: StatementStatus): string {
   }
 }
 
+function formatExtractionMode(mode?: string | null): string | null {
+  switch (mode) {
+    case "ocr":
+      return "OCR extraction";
+    case "mixed":
+      return "Mixed (Text + OCR)";
+    case "table":
+    case "text_fallback":
+      return "Text extraction";
+    default:
+      return null;
+  }
+}
+
+function extractionModeClasses(mode?: string | null): string {
+  if (mode === "ocr") {
+    return "border-sky-200 bg-sky-50 text-sky-700";
+  }
+  if (mode === "mixed") {
+    return "border-indigo-200 bg-indigo-50 text-indigo-700";
+  }
+  return "border-slate-200 bg-slate-50 text-slate-600";
+}
+
 function extractApiError(error: unknown): string {
   if (axios.isAxiosError<{ detail?: string }>(error)) {
     const detail = error.response?.data?.detail;
@@ -405,6 +429,16 @@ export function UploadPage() {
                     >
                       {formatStatusLabel(result.status)}
                     </span>
+                    {formatExtractionMode(result.extraction_mode) ? (
+                      <span
+                        className={cn(
+                          "rounded-md border px-2 py-0.5 text-xs font-medium",
+                          extractionModeClasses(result.extraction_mode),
+                        )}
+                      >
+                        {formatExtractionMode(result.extraction_mode)}
+                      </span>
+                    ) : null}
                     <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700">
                       {result.total_transactions} transactions
                     </span>
@@ -415,6 +449,28 @@ export function UploadPage() {
                     ) : null}
                   </div>
                 </div>
+
+                {(result.opening_balance !== null && result.opening_balance !== undefined) ||
+                (result.closing_balance !== null && result.closing_balance !== undefined) ? (
+                  <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-600">
+                    {result.opening_balance !== null && result.opening_balance !== undefined ? (
+                      <span>
+                        Opening balance:{" "}
+                        <strong className="tabular-nums text-slate-900">
+                          {result.opening_balance}
+                        </strong>
+                      </span>
+                    ) : null}
+                    {result.closing_balance !== null && result.closing_balance !== undefined ? (
+                      <span>
+                        Closing balance:{" "}
+                        <strong className="tabular-nums text-slate-900">
+                          {result.closing_balance}
+                        </strong>
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {result.warnings.length > 0 ? (
                   <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
@@ -499,14 +555,26 @@ export function UploadPage() {
                         {stmt.file_type}
                       </td>
                       <td className="px-4 py-3">
-                        <span
-                          className={cn(
-                            "rounded-full border px-2 py-0.5 text-xs font-medium",
-                            statusPillClasses(stmt.status),
-                          )}
-                        >
-                          {formatStatusLabel(stmt.status)}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            className={cn(
+                              "rounded-full border px-2 py-0.5 text-xs font-medium",
+                              statusPillClasses(stmt.status),
+                            )}
+                          >
+                            {formatStatusLabel(stmt.status)}
+                          </span>
+                          {formatExtractionMode(stmt.extraction_mode) ? (
+                            <span
+                              className={cn(
+                                "rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                extractionModeClasses(stmt.extraction_mode),
+                              )}
+                            >
+                              {formatExtractionMode(stmt.extraction_mode)}
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-slate-800">
                         {stmt.total_transactions}

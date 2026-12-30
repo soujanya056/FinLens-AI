@@ -24,7 +24,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", to: "/", icon: LayoutDashboard },
   { label: "Upload Statements", to: "/upload", icon: FileUp },
   { label: "Transactions", to: "/transactions", icon: ListOrdered },
-  { label: "Analytics", to: "/analytics", icon: BarChart3, phaseBadge: "Planned" },
+  { label: "Analytics", to: "/analytics", icon: BarChart3 },
   { label: "Anomalies", to: "/anomalies", icon: Activity, phaseBadge: "Planned" },
   { label: "AI Assistant", to: "/assistant", icon: Bot, phaseBadge: "Planned" },
   { label: "Settings", to: "/settings", icon: Settings },
@@ -60,7 +60,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
             </div>
             <div>
               <p className="text-sm font-semibold leading-tight text-slate-900">FinLens AI</p>
-              <p className="text-[11px] text-slate-500">Phase 2 Extraction</p>
+              <p className="text-[11px] text-slate-500">Phase 3 Analytics</p>
             </div>
           </div>
 

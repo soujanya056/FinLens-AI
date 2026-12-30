@@ -65,6 +65,8 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
         "bal",
     ),
     "reference": (
+        "transaction id",
+        "txn id",
         "reference number",
         "reference no",
         "chq ref no",

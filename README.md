@@ -1,14 +1,14 @@
 # FinLens AI
 
-**An AI-powered financial document intelligence platform** — Phase 2 adds a complete financial statement upload, extraction, normalization, validation, and PostgreSQL persistence pipeline for PDF, CSV, XLSX, and XLS bank statements.
+**An AI-powered financial document intelligence platform** — Phases 1–3 deliver a full-stack foundation, multi-format bank statement upload/extraction engine, deterministic transaction categorization, SQL-backed financial analytics, and interactive Recharts dashboards.
 
 ---
 
 ## Project Overview
 
-FinLens AI ingests bank statements across multiple formats, extracts and normalizes transactions with fixed-precision `Decimal` / PostgreSQL `NUMERIC(18, 2)` arithmetic, separates `debit` and `credit` explicitly, flags potential duplicates without silently deleting legitimate repeated rows, and exposes paginated REST APIs connected to a React + TypeScript interface.
+FinLens AI ingests bank statements (PDF, CSV, XLSX, XLS), extracts and normalizes transactions with fixed-precision `Decimal` / PostgreSQL `NUMERIC(18, 2)` arithmetic, automatically categorizes transactions with a deterministic rule engine (supporting manual overrides and confirmation), and surfaces income, expenses, cash flow, category breakdowns, and spending insights via SQL aggregations.
 
-Analytics, ML anomaly detection, and the optional Gemini AI assistant are deferred to later phases.
+Anomaly detection, AI-assisted categorization, and the optional Gemini Q&A assistant are planned for future phases.
 
 ---
 
@@ -16,8 +16,8 @@ Analytics, ML anomaly detection, and the optional Gemini AI assistant are deferr
 
 See [docs/architecture.md](docs/architecture.md) for the full Mermaid architecture diagram.
 
-- **Frontend (`frontend/`):** React 19, TypeScript (strict mode), Vite, Tailwind CSS, React Router, Axios, TanStack Query, Lucide React, Vitest.
-- **Backend (`backend/`):** Python 3.11+, FastAPI, Uvicorn, Pydantic Settings, SQLAlchemy 2.x, Alembic, Psycopg 3, `pdfplumber`, `openpyxl`, `xlrd`, `python-multipart`, Pytest, HTTPX.
+- **Frontend (`frontend/`):** React 19, TypeScript (strict mode), Vite, Tailwind CSS, React Router, Axios, TanStack Query, Lucide React, Recharts, Vitest.
+- **Backend (`backend/`):** Python 3.11+, FastAPI, Uvicorn, Pydantic Settings, SQLAlchemy 2.x, Alembic, Psycopg 3, `pdfplumber`, `pymupdf`, `pytesseract` (optional local Tesseract), `rapidocr-onnxruntime` (local ONNX OCR), `openpyxl`, `xlrd`, `python-multipart`, Pytest, HTTPX.
 - **Database (`docker-compose.yml`):** PostgreSQL 16 (`finlens_ai`) with persistent named volume and localhost-only port binding (`127.0.0.1:${POSTGRES_PORT:-5432}:5432`).
 
 ---
@@ -29,25 +29,28 @@ See [docs/architecture.md](docs/architecture.md) for the full Mermaid architectu
 - `GET /api/v1/health` — application health
 - `GET /api/v1/health/db` — live PostgreSQL health
 
-### Statements & Transactions (Phase 2)
+### Statements & Extraction (Phase 2)
 - `POST /api/v1/statements/upload` — single or multi-file upload (PDF, CSV, XLSX, XLS)
 - `GET /api/v1/statements` — paginated statement history
 - `GET /api/v1/statements/{statement_id}` — statement detail & validation warnings
-- `GET /api/v1/statements/{statement_id}/transactions` — paginated transactions (`?page=1&page_size=25&transaction_type=debit|credit`)
-- `GET /api/v1/statements/{statement_id}/summary` — extraction-level counts and deterministic SQL debit/credit totals
-- `DELETE /api/v1/statements/{statement_id}` — delete statement, cascaded transactions, and stored file
+- `GET /api/v1/statements/{statement_id}/transactions` — paginated statement transactions
+- `GET /api/v1/statements/{statement_id}/summary` — extraction-level counts & SQL debit/credit totals
+- `DELETE /api/v1/statements/{statement_id}` — delete statement, cascaded transactions & stored file
 
----
+### Categorization & Filtered Transactions (Phase 3)
+- `GET /api/v1/categories` — list 15 registered categories with metadata
+- `GET /api/v1/categories/summary` — SQL-aggregated category counts & totals
+- `GET /api/v1/transactions` — search, filter (`statement_id`, `category`, `transaction_type`, `start_date`, `end_date`), sort (`date|amount`), paginate
+- `POST /api/v1/transactions/categorize` — batch rule-based categorization (preserves manual overrides)
+- `PATCH /api/v1/transactions/{transaction_id}/category` — manual category override & confirmation
+- `POST /api/v1/transactions/{transaction_id}/recategorize` — reset to automatic rule categorization
 
-## Extraction Capabilities
-
-| Format | Capabilities |
-| --- | --- |
-| **PDF** (`pdfplumber`) | Multi-page table extraction (with header continuation across pages), text-line fallback with warning, scanned/image-only PDF detection (clear OCR-required error). |
-| **CSV** | UTF-8 / UTF-8-SIG / CP1252 / Latin-1 decoding, delimiter detection (`,`, `;`, `\t`, `|`), banner-row skipping, flexible header aliases, binary rejection. |
-| **Excel** (`openpyxl` / `xlrd`) | Multi-sheet detection picking the best transaction worksheet, date preservation, `Decimal` precision from float representations via `repr()`, corrupted workbook handling. |
-
-All formats pass through shared normalization (`DD-MM-YYYY`, `DD/MM/YYYY`, `YYYY-MM-DD`, `DD-MMM-YYYY`, Indian currency symbols/markers, separate Debit/Credit and signed Amount columns, explicit rejection of ambiguous unsigned amounts) and deterministic SHA-256 duplicate flagging.
+### Financial Analytics (Phase 3)
+- `GET /api/v1/analytics/overview` — total income, expenses, net cash flow, average, largest debit/credit, excluded transfers
+- `GET /api/v1/analytics/monthly` — monthly income, expenses, net cash flow, counts
+- `GET /api/v1/analytics/categories` — expense breakdown by category (excludes income & transfers)
+- `GET /api/v1/analytics/income` — income breakdown by category and month
+- `GET /api/v1/analytics/insights` — deterministic spending insights (requires >= 2 months for MoM change)
 
 ---
 
@@ -110,12 +113,11 @@ npm test
 | Feature | Status |
 | --- | --- |
 | Phase 1: Full-stack foundation, health checks, Docker Compose, Alembic | Implemented |
-| Phase 2: Statement upload (PDF/CSV/XLSX/XLS), validation, magic-byte checks | Implemented |
-| Phase 2: Modular extraction, normalization, warnings, duplicate detection | Implemented |
-| Phase 2: `statements` & `transactions` schema (`NUMERIC(18,2)`) & API | Implemented |
-| Phase 2: Upload Statements & Transactions frontend pages | Implemented |
-| OCR for scanned/image-only PDFs | Planned |
-| Analytics & Recharts dashboards | Planned |
+| Phase 2: Statement upload (PDF/CSV/XLSX/XLS), extraction, normalization, duplicate detection | Implemented |
+| Phase 3: Rule-based categorization (15 categories), manual override & reset APIs | Implemented |
+| Phase 3: SQL-backed analytics APIs & deterministic insights (transfer-excluded, currency-safe) | Implemented |
+| Phase 3: Recharts Dashboard, Analytics page & enhanced Transactions viewer | Implemented |
+| Phase 3.1: Local OCR for scanned & mixed PDFs (PyMuPDF + Tesseract/RapidOCR) | Implemented |
 | Anomaly detection (Scikit-learn) | Planned |
-| Optional Gemini AI assistant | Planned |
+| Optional Gemini AI assistant & AI categorization | Planned |
 | GitHub Actions CI | Planned |

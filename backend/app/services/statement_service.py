@@ -16,8 +16,10 @@ from app.schemas.statement import (
     StatementUploadItem,
     ValidationWarningSchema,
 )
+from app.services.categorization.categorizer import get_default_categorizer
 from app.services.extraction.base_parser import ExtractionError, ValidationWarning
 from app.services.extraction.normalizer import normalize_transactions
+from app.services.extraction.ocr_service import OCRConfig
 from app.services.extraction.parser_factory import get_parser
 from app.services.extraction.validator import flag_duplicate_transactions
 from app.services.file_storage import (
@@ -86,7 +88,18 @@ def process_validated_statement(
     all_warnings: list[ValidationWarning] = []
 
     try:
-        parser = get_parser(validated.file_type)
+        parser_kwargs: dict[str, object] = {}
+        if validated.file_type == "pdf":
+            parser_kwargs["ocr_config"] = OCRConfig(
+                enabled=settings.ocr_enabled,
+                engine=settings.ocr_engine,
+                dpi=settings.ocr_dpi,
+                language=settings.ocr_language,
+                min_text_chars=settings.ocr_min_text_chars,
+                low_confidence_threshold=settings.ocr_low_confidence_threshold,
+                tesseract_cmd=settings.tesseract_cmd,
+            )
+        parser = get_parser(validated.file_type, **parser_kwargs)
         parsed = parser.parse(file_path)
         all_warnings.extend(parsed.warnings)
 
@@ -112,31 +125,55 @@ def process_validated_statement(
         )
         all_warnings.extend(dup_warnings)
 
-        tx_models = [
-            Transaction(
-                statement_id=statement_id,
-                row_index=tx.row_index,
-                transaction_date=tx.transaction_date,
+        categorizer = get_default_categorizer()
+        tx_models = []
+        for tx in normalized:
+            cat_result = categorizer.categorize(
                 description=tx.description,
-                reference_number=tx.reference_number,
-                debit=tx.debit,
-                credit=tx.credit,
-                amount=tx.amount,
                 transaction_type=tx.transaction_type,
-                balance=tx.balance,
-                currency=tx.currency,
-                fingerprint=tx.fingerprint,
-                is_duplicate=tx.is_duplicate,
+                reference_number=tx.reference_number,
             )
-            for tx in normalized
-        ]
+            tx_models.append(
+                Transaction(
+                    statement_id=statement_id,
+                    row_index=tx.row_index,
+                    transaction_date=tx.transaction_date,
+                    description=tx.description,
+                    reference_number=tx.reference_number,
+                    debit=tx.debit,
+                    credit=tx.credit,
+                    amount=tx.amount,
+                    transaction_type=tx.transaction_type,
+                    balance=tx.balance,
+                    currency=tx.currency,
+                    category=cat_result.category,
+                    categorization_method=cat_result.method,
+                    categorization_confidence=cat_result.confidence,
+                    is_category_confirmed=False,
+                    fingerprint=tx.fingerprint,
+                    is_duplicate=tx.is_duplicate,
+                )
+            )
         if tx_models:
             db.add_all(tx_models)
+
+        extraction_mode = parsed.metadata.get("extraction_mode")
+        opening_balance = parsed.metadata.get("opening_balance")
+        closing_balance = parsed.metadata.get("closing_balance")
+        if closing_balance is None and normalized and normalized[-1].balance is not None:
+            closing_balance = normalized[-1].balance
 
         warning_dicts = [w.to_dict() for w in all_warnings]
         statement.total_transactions = len(tx_models)
         statement.warnings_count = len(all_warnings)
         statement.validation_warnings = warning_dicts
+        statement.extraction_mode = str(extraction_mode) if extraction_mode else None
+        statement.opening_balance = (
+            opening_balance if isinstance(opening_balance, Decimal) else None
+        )
+        statement.closing_balance = (
+            closing_balance if isinstance(closing_balance, Decimal) else None
+        )
         statement.extraction_error = None
         statement.status = "completed_with_warnings" if all_warnings else "completed"
         db.commit()
@@ -150,6 +187,9 @@ def process_validated_statement(
             statement_id=statement_id,
             filename=validated.original_filename,
             status=statement.status,  # type: ignore[arg-type]
+            extraction_mode=statement.extraction_mode,
+            opening_balance=statement.opening_balance,
+            closing_balance=statement.closing_balance,
             total_transactions=len(tx_models),
             warnings_count=len(all_warnings),
             warnings=_to_warning_schemas(all_warnings),

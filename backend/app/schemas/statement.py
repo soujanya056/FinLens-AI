@@ -33,11 +33,20 @@ class StatementUploadItem(BaseModel):
     statement_id: uuid.UUID | None = None
     filename: str
     status: StatementStatus
+    extraction_mode: str | None = None
+    opening_balance: Decimal | None = None
+    closing_balance: Decimal | None = None
     total_transactions: int = 0
     warnings_count: int = 0
     warnings: list[ValidationWarningSchema] = []
     message: str
     extraction_error: str | None = None
+
+    @field_serializer("opening_balance", "closing_balance")
+    def serialize_optional_balance(self, value: Decimal | None) -> str | None:
+        if value is None:
+            return None
+        return f"{value:.2f}"
 
 
 class StatementUploadResponse(BaseModel):
@@ -62,9 +71,18 @@ class StatementDetailResponse(BaseModel):
     total_transactions: int
     warnings_count: int
     validation_warnings: list[ValidationWarningSchema] = []
+    extraction_mode: str | None = None
+    opening_balance: Decimal | None = None
+    closing_balance: Decimal | None = None
     extraction_error: str | None = None
     created_at: datetime
     updated_at: datetime
+
+    @field_serializer("opening_balance", "closing_balance")
+    def serialize_optional_balance(self, value: Decimal | None) -> str | None:
+        if value is None:
+            return None
+        return f"{value:.2f}"
 
 
 class StatementListResponse(BaseModel):
@@ -98,6 +116,9 @@ class TransactionResponse(BaseModel):
     balance: Decimal | None = None
     currency: str
     category: str | None = None
+    categorization_method: Literal["rule", "manual", "ai", "uncategorized"] = "uncategorized"
+    categorization_confidence: Decimal | None = None
+    is_category_confirmed: bool = False
     is_duplicate: bool = False
     created_at: datetime
 
@@ -106,6 +127,12 @@ class TransactionResponse(BaseModel):
         if value is None:
             return None
         return f"{value:.2f}"
+
+    @field_serializer("categorization_confidence")
+    def serialize_confidence(self, value: Decimal | None) -> str | None:
+        if value is None:
+            return None
+        return f"{value:.3f}"
 
     @field_serializer("amount")
     def serialize_amount(self, value: Decimal) -> str:

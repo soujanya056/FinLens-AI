@@ -4,7 +4,46 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppRoutes } from "../App";
+import * as analyticsService from "../services/analyticsService";
 import * as healthService from "../services/healthService";
+
+function mockEmptyAnalytics() {
+  vi.spyOn(analyticsService, "fetchAnalyticsOverview").mockResolvedValue({
+    currency: "INR",
+    available_currencies: [],
+    transfers_excluded: true,
+    total_income: "0.00",
+    total_expenses: "0.00",
+    net_cash_flow: "0.00",
+    total_transactions: 0,
+    all_transactions_count: 0,
+    excluded_transfer_count: 0,
+    excluded_transfer_amount: "0.00",
+    average_transaction_value: "0.00",
+    largest_debit: null,
+    largest_credit: null,
+  });
+  vi.spyOn(analyticsService, "fetchMonthlyAnalytics").mockResolvedValue({
+    currency: "INR",
+    transfers_excluded: true,
+    months: [],
+  });
+  vi.spyOn(analyticsService, "fetchCategoryAnalytics").mockResolvedValue({
+    currency: "INR",
+    total_expenses: "0.00",
+    transfers_excluded: true,
+    income_categories_excluded: true,
+    categories: [],
+  });
+  vi.spyOn(analyticsService, "fetchIncomeAnalytics").mockResolvedValue({
+    currency: "INR",
+    transfers_excluded: true,
+    total_income: "0.00",
+    income_transaction_count: 0,
+    categories: [],
+    monthly: [],
+  });
+}
 
 function renderApp(initialRoute = "/") {
   const queryClient = new QueryClient({
@@ -42,6 +81,7 @@ describe("FinLens AI Frontend Shell (unit/component tests)", () => {
       database: "connected",
       api_version: "1.0.0",
     });
+    mockEmptyAnalytics();
 
     renderApp("/");
 
@@ -66,6 +106,7 @@ describe("FinLens AI Frontend Shell (unit/component tests)", () => {
       api_version: "1.0.0",
       detail: "Database connection check failed.",
     });
+    mockEmptyAnalytics();
 
     renderApp("/");
 

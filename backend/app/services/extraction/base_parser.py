@@ -16,6 +16,14 @@ class UnsupportedStatementError(ExtractionError):
     """Raised when a statement format requires unsupported capabilities (e.g., OCR)."""
 
 
+class OCREngineUnavailableError(UnsupportedStatementError):
+    """Raised when OCR is required but Tesseract/PyMuPDF is missing or disabled."""
+
+
+class OCRProcessingError(ExtractionError):
+    """Raised when OCR fails or cannot confidently reconstruct transaction rows."""
+
+
 class CorruptedFileError(ExtractionError):
     """Raised when a file cannot be opened or its structure is corrupted."""
 
@@ -54,6 +62,8 @@ class RawTransactionRow:
     raw_balance: Any = None
     raw_currency: Any = None
     raw_type: Any = None
+    source_page: int | None = None
+    ocr_confidence: float | None = None
 
 
 @dataclass(slots=True)

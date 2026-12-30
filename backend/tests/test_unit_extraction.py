@@ -12,8 +12,8 @@ import pytest
 from app.services.extraction.base_parser import (
     CorruptedFileError,
     MissingColumnsError,
+    OCRProcessingError,
     RawTransactionRow,
-    UnsupportedStatementError,
 )
 from app.services.extraction.csv_parser import CSVStatementParser
 from app.services.extraction.excel_parser import ExcelStatementParser
@@ -139,7 +139,7 @@ def test_pdf_parser_multi_page_table_extraction(tmp_path: Path) -> None:
 def test_pdf_parser_detects_scanned_image_only_pdf(tmp_path: Path) -> None:
     scanned_path = tmp_path / "scanned.pdf"
     scanned_path.write_bytes(build_synthetic_image_only_pdf())
-    with pytest.raises(UnsupportedStatementError, match="OCR"):
+    with pytest.raises(OCRProcessingError, match="OCR"):
         PDFStatementParser().parse(scanned_path)
 
 

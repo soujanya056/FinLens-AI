@@ -51,6 +51,15 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = Field(default=10, ge=1, le=100)
     default_currency: str = Field(default="INR", min_length=3, max_length=8)
 
+    # Local OCR settings (Tesseract + PyMuPDF + optional RapidOCR — strictly local)
+    ocr_enabled: bool = Field(default=True)
+    ocr_engine: Literal["auto", "tesseract", "rapidocr"] = Field(default="auto")
+    ocr_dpi: int = Field(default=300, ge=150, le=600)
+    ocr_language: str = Field(default="eng", min_length=2, max_length=32)
+    ocr_min_text_chars: int = Field(default=25, ge=5, le=500)
+    ocr_low_confidence_threshold: int = Field(default=70, ge=0, le=100)
+    tesseract_cmd: str | None = Field(default=None)
+
     @field_validator("database_url")
     @classmethod
     def validate_postgres_url(cls, value: str) -> str:

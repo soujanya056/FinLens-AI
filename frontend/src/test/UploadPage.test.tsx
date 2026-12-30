@@ -102,6 +102,9 @@ describe("UploadPage (unit/component tests)", () => {
           statement_id: "11111111-1111-1111-1111-111111111111",
           filename: "march.csv",
           status: "completed_with_warnings",
+          extraction_mode: "ocr",
+          opening_balance: "0.55",
+          closing_balance: "-72.47",
           total_transactions: 12,
           warnings_count: 1,
           warnings: [
@@ -115,6 +118,9 @@ describe("UploadPage (unit/component tests)", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Extraction Results")).toBeInTheDocument();
+      expect(screen.getByText("OCR extraction")).toBeInTheDocument();
+      expect(screen.getByText("0.55")).toBeInTheDocument();
+      expect(screen.getByText("-72.47")).toBeInTheDocument();
       expect(screen.getByText("12 transactions")).toBeInTheDocument();
       expect(screen.getByText(/possible duplicate row/i)).toBeInTheDocument();
       expect(

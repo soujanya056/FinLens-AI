@@ -69,6 +69,9 @@ class Statement(Base):
         nullable=False,
         default=list,
     )
+    extraction_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    opening_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    closing_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     extraction_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -110,8 +113,18 @@ class Transaction(Base):
             "NOT (debit IS NOT NULL AND credit IS NOT NULL AND debit > 0 AND credit > 0)",
             name="ck_transactions_not_both_debit_and_credit",
         ),
+        CheckConstraint(
+            "categorization_method IN ('rule', 'manual', 'ai', 'uncategorized')",
+            name="ck_transactions_valid_cat_method",
+        ),
+        CheckConstraint(
+            "categorization_confidence IS NULL OR (categorization_confidence >= 0 AND categorization_confidence <= 1)",
+            name="ck_transactions_valid_cat_confidence",
+        ),
         Index("ix_transactions_statement_date", "statement_id", "transaction_date"),
         Index("ix_transactions_statement_row", "statement_id", "row_index"),
+        Index("ix_transactions_category_date", "category", "transaction_date"),
+        Index("ix_transactions_type_date", "transaction_type", "transaction_date"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -131,7 +144,24 @@ class Transaction(Base):
     transaction_type: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     currency: Mapped[str] = mapped_column(String(8), nullable=False, default="INR")
-    category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    categorization_method: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="uncategorized",
+        server_default="uncategorized",
+        index=True,
+    )
+    categorization_confidence: Mapped[Decimal | None] = mapped_column(
+        Numeric(4, 3),
+        nullable=True,
+    )
+    is_category_confirmed: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     is_duplicate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
