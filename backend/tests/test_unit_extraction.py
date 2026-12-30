@@ -127,7 +127,8 @@ def test_pdf_parser_multi_page_table_extraction(tmp_path: Path) -> None:
     assert len(parsed.rows) == 3
 
     normalized, warnings = normalize_transactions(parsed.rows)
-    assert warnings == []
+    # Every date here has day and month <= 12, so the order is flagged.
+    assert [w.code for w in warnings] == ["ambiguous_date_order"]
     assert [tx.amount for tx in normalized] == [
         Decimal("1250.50"),
         Decimal("15000.00"),

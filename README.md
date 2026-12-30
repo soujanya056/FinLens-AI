@@ -68,6 +68,9 @@ docker compose up -d db
 ```
 
 ### 3. Backend Setup
+
+Use Python 3.11 or 3.12. Python 3.13 is not supported: `rapidocr-onnxruntime` has no release for it.
+
 ```powershell
 cd backend
 python -m venv .venv

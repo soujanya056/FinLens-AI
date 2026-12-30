@@ -35,7 +35,10 @@ _DATE_PREFIX_RE = re.compile(
     r"^\s*(?P<date>\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})\s+(?P<rest>.+?)\s*$"
 )
 _MONEY_TOKEN_RE = re.compile(
-    r"(?:₹|Rs\.?|INR|USD|\$|€|£)?\s*\(?-?\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?|-?\d+(?:\.\d{1,2})\)?(?:\s*(?:DR|CR|Dr|Cr))?"
+    r"(?<![A-Za-z0-9.,/])(?:[-+−]\s?)?(?:(?:US\$|CA\$|C\$|₹|Rs\.?|INR|USD|CAD|\$|€|£)\s?)?"
+    r"\(?-?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?\)?"
+    r"(?!\d|[.,]\d)(?:-(?!\S))?(?:\s*(?:DR|CR)\b\.?)?",
+    re.IGNORECASE,
 )
 _OPENING_BALANCE_RE = re.compile(
     r"\b(previous\s*balance|opening\s*balance|balance\s*brought\s*forward|balance\s*b\s*/\s*f)\b",

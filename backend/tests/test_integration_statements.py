@@ -96,7 +96,8 @@ def test_statement_upload_persist_paginate_summary_and_delete(
         created_ids.extend([r["statement_id"] for r in payload["results"] if r["statement_id"]])
         assert csv_item["status"] == "completed_with_warnings"
         assert csv_item["total_transactions"] == 4
-        assert csv_item["warnings_count"] == 1
+        # One duplicate row, plus the statement-level ambiguous date order notice.
+        assert csv_item["warnings_count"] == 2
 
         # Pagination check
         page1 = client.get(f"/api/v1/statements/{csv_id}/transactions?page=1&page_size=2")

@@ -5,7 +5,7 @@ Financial documents are never uploaded to external services, and extracted
 transaction details are never written to application logs.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 import logging
 import os
@@ -29,6 +29,12 @@ from app.services.extraction.header_utils import (
     normalize_header_text,
 )
 from app.services.extraction.normalizer import parse_decimal_amount, parse_transaction_date
+from app.services.extraction.reconciliation import find_stated_closing, reconcile
+from app.services.extraction.statement_period import (
+    YEARLESS_PREFIX_RE,
+    apply_statement_period,
+    is_yearless_date,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +57,12 @@ _FOOTER_SKIP_RE = re.compile(
     r"(page\s+\d+\s+of\s+\d+|continued\s+on\s+next|total\s+(withdrawals|deposits|debits|credits)|end\s+of\s+statement|statement\s+summary|generated\s+on|account\s+summary)",
     re.IGNORECASE,
 )
-_MONEY_CLEAN_RE = re.compile(r"^[+-−–—₹$€£]?\s*\(?\s*\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?\s*\)?(?:\s*(?:DR|CR))?$")
-_MONEY_SIMPLE_RE = re.compile(r"^[+-−–—₹$€£]?\s*\(?\s*\d+(?:\.\d{1,2})?\s*\)?(?:\s*(?:DR|CR))?$")
 _REF_TOKEN_RE = re.compile(r"^[A-Za-z0-9\-/]{2,20}$")
 _DATE_LIKE_RE = re.compile(
     r"^\s*(\d{4}[-/\.]\d{1,2}[-/\.]\d{1,2}|\d{1,2}[-/\.]\d{1,2}[-/\.]\d{2,4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})\s*$"
+)
+_MONTH_NAME_DATE_RE = re.compile(
+    r"\d{1,2}[-\s]+[A-Za-z]{3,9}[-\s]+\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}"
 )
 _HEADER_DATE_LINE_RE = re.compile(r"^\s*(\d{4}[-/\.]\d{1,2}[-/\.]\d{1,2}|\d{1,2}[-/\.]\d{1,2}[-/\.]\d{2,4})\b")
 
@@ -143,6 +150,8 @@ class OCRTableResult:
     low_confidence_rows: int = 0
     engine_used: str = ""
     average_confidence: float | None = None
+    stated_closing: Decimal | None = None
+    conflicting_closing: bool = False
 
 
 def resolve_tesseract_path(explicit_cmd: str | None = None) -> str | None:
@@ -151,9 +160,8 @@ def resolve_tesseract_path(explicit_cmd: str | None = None) -> str | None:
         candidate = Path(explicit_cmd)
         if candidate.is_file():
             return str(candidate)
-        found = shutil.which(explicit_cmd)
-        if found:
-            return found
+        # An explicit path that does not resolve must not silently use another binary.
+        return shutil.which(explicit_cmd)
 
     found_on_path = shutil.which("tesseract")
     if found_on_path:
@@ -370,18 +378,65 @@ def _clean_amount_token(text: str) -> str:
     return cleaned
 
 
+def _join_amount_words(words: list[OCRWord]) -> tuple[str, bool]:
+    """Join the OCR words of one money cell. Returns (text, is_ambiguous).
+
+    Symbols, signs and DR/CR may be separate words. Two pieces containing digits are
+    joined only when they are adjacent, split at a separator and end in two decimals.
+    """
+    joined = ""
+    ambiguous = False
+    previous: OCRWord | None = None
+    for word in words:
+        text = _clean_token_text(word.text)
+        # Digits separated by a space inside one box may be two different numbers.
+        ambiguous = ambiguous or bool(re.search(r"[0-9]\s+[0-9]", text))
+        if previous and re.search(r"[0-9]", joined) and re.search(r"[0-9]", text):
+            combined = joined + text
+            ambiguous = ambiguous or not (
+                word.left - previous.right <= max(word.height, previous.height) * 0.5
+                and (joined[-1] in ",." or text[0] in ",.")
+                and re.search(r"[0-9]\.[0-9]{2}(?![0-9])", combined)
+                and _looks_like_money(combined)
+            )
+        joined += text
+        previous = word
+    if ambiguous:
+        return " ".join(_clean_token_text(w.text) for w in words), True
+    return _clean_amount_token(joined), False
+
+
 def _looks_like_money(text: str) -> bool:
-    cleaned = _clean_token_text(text).replace(" ", "")
-    if not cleaned:
-        return False
-    return bool(_MONEY_CLEAN_RE.match(cleaned) or _MONEY_SIMPLE_RE.match(cleaned))
+    value, _, _ = parse_decimal_amount(_clean_token_text(text))
+    return value is not None and value.is_finite()
 
 
 def _looks_like_date(text: str) -> bool:
     cleaned = _clean_token_text(text)
     if not _DATE_LIKE_RE.match(cleaned):
         return False
-    return parse_transaction_date(cleaned) is not None
+    return any(
+        parse_transaction_date(cleaned, day_first=order) is not None for order in (True, False)
+    )
+
+
+def _is_row_date(text: str) -> bool:
+    """A transaction date, with or without a year."""
+    return _looks_like_date(text) or is_yearless_date(_clean_token_text(text))
+
+
+def _split_date_column(col_words: dict[str, list[OCRWord]]) -> None:
+    """Move description words that fell inside the date column into the description."""
+    words = col_words.get("date", [])
+    # Longest date first, so "02 January 2026" is never cut before its year.
+    for end in range(len(words), 0, -1):
+        text = " ".join(w.text for w in words[:end])
+        if _is_row_date(text) or (
+            _MONTH_NAME_DATE_RE.fullmatch(text) and parse_transaction_date(text) is not None
+        ):
+            col_words["date"] = words[:end]
+            col_words.setdefault("description", [])[:0] = words[end:]
+            return
 
 
 def group_words_into_lines(words: list[OCRWord]) -> list[list[OCRWord]]:
@@ -445,6 +500,10 @@ def _merge_split_date_tokens(line: list[OCRWord]) -> list[OCRWord]:
                 ):
                     sep = "-" if "-" in nxt.text else ("/" if "/" in nxt.text else ".")
                     candidate = f"{curr.text.strip()}{sep}{nxt.text.strip()}"
+                elif re.fullmatch(r"\d{4}", curr.text.strip()) and nxt.text.strip().startswith(
+                    ("-", "/", ".")
+                ):
+                    candidate = f"{curr.text.strip()}{nxt.text.strip()}"
                 if candidate and _looks_like_date(candidate):
                     left = min(curr.left, nxt.left)
                     top = min(curr.top, nxt.top)
@@ -636,8 +695,8 @@ def _estimate_row_confidence(
 
 def _split_date_and_remainder(word: OCRWord) -> tuple[str, str]:
     """Handle OCR boxes where a date and the start of description are merged."""
-    m = _HEADER_DATE_LINE_RE.match(word.text)
-    if not m:
+    m = _HEADER_DATE_LINE_RE.match(word.text) or YEARLESS_PREFIX_RE.match(word.text)
+    if not m or not _is_row_date(m.group(1)):
         return "", word.text
     date_part = m.group(1)
     rest = word.text[m.end():].strip()
@@ -661,6 +720,7 @@ def reconstruct_statement_from_words(
     all_confidences: list[float] = []
     prev_y_center: float | None = None
     prev_page: int | None = None
+    all_lines: list[str] = []
 
     for page_num, words in pages_words:
         lines = group_words_into_lines(words)
@@ -671,6 +731,7 @@ def reconstruct_statement_from_words(
             joined = " ".join(w.text for w in line)
             if not joined.strip():
                 continue
+            all_lines.append(joined)
 
             # Detect or refresh repeated header rows across pages
             detected_layout = detect_ocr_column_layout(line)
@@ -722,26 +783,42 @@ def reconstruct_statement_from_words(
                         ),
                     )
 
+            _split_date_column(col_words)
             raw_date = " ".join(w.text for w in col_words.get("date", [])).strip()
             raw_desc = " ".join(w.text for w in col_words.get("description", [])).strip()
             raw_ref = " ".join(w.text for w in col_words.get("reference", [])).strip()
-            raw_debit = _clean_amount_token(" ".join(w.text for w in col_words.get("debit", [])))
-            raw_credit = _clean_amount_token(" ".join(w.text for w in col_words.get("credit", [])))
-            raw_amount = _clean_amount_token(" ".join(w.text for w in col_words.get("amount", [])))
-            raw_balance = _clean_amount_token(" ".join(w.text for w in col_words.get("balance", [])))
+            cells = {
+                name: _join_amount_words(col_words.get(name, []))
+                for name in ("debit", "credit", "amount", "balance")
+            }
+            raw_debit, raw_credit, raw_amount, raw_balance = (text for text, _ in cells.values())
+            unclear_amounts = [
+                f"{name} '{text}'"
+                for name, (text, ambiguous) in cells.items()
+                if ambiguous and name != "balance"
+            ]
+            unclear_balance = cells["balance"][1]
 
             # If a non-money token landed inside reference/description, guard cleanly
             if raw_ref and not _REF_TOKEN_RE.match(raw_ref.replace(" ", "")):
                 raw_desc = f"{raw_desc} {raw_ref}".strip()
                 raw_ref = ""
 
-            has_valid_date = bool(raw_date and _looks_like_date(raw_date))
+            has_valid_date = bool(raw_date and _is_row_date(raw_date))
             has_money = bool(raw_debit or raw_credit or raw_amount)
             has_balance = bool(raw_balance)
             desc_and_joined = f"{raw_desc} {joined}"
 
             # Opening / Previous balance row — record separately, NEVER emit as a transaction
             if _OPENING_BALANCE_RE.search(desc_and_joined):
+                if any(ambiguous for _, ambiguous in cells.values()):
+                    warnings.append(
+                        ValidationWarning(
+                            code="ocr_ambiguous_balance",
+                            message="Opening balance could not be read safely; left empty.",
+                        )
+                    )
+                    continue
                 bal_val, bal_marker, _ = parse_decimal_amount(raw_balance or raw_credit or raw_amount)
                 if bal_val is not None and not bal_val.is_nan():
                     opening_balance = -abs(bal_val) if bal_marker == "debit" else bal_val
@@ -749,6 +826,15 @@ def reconstruct_statement_from_words(
 
             # Explicit closing balance summary row — capture, NEVER emit as a transaction
             if _CLOSING_BALANCE_RE.search(desc_and_joined) and not has_money:
+                if unclear_balance:
+                    closing_balance = None
+                    warnings.append(
+                        ValidationWarning(
+                            code="ocr_ambiguous_balance",
+                            message="Closing balance could not be read safely; left empty.",
+                        )
+                    )
+                    continue
                 bal_val, bal_marker, _ = parse_decimal_amount(raw_balance)
                 if bal_val is not None and not bal_val.is_nan():
                     closing_balance = -abs(bal_val) if bal_marker == "debit" else bal_val
@@ -777,7 +863,7 @@ def reconstruct_statement_from_words(
                 continue
 
             # Clean non-monetary noise from debit/credit/balance cells
-            if raw_debit and not _looks_like_money(raw_debit):
+            if not unclear_amounts and raw_debit and not _looks_like_money(raw_debit):
                 warnings.append(
                     ValidationWarning(
                         row_number=row_counter + 1,
@@ -785,7 +871,7 @@ def reconstruct_statement_from_words(
                         message="OCR read an uncertain debit value; please review this row.",
                     )
                 )
-            if raw_credit and not _looks_like_money(raw_credit):
+            if not unclear_amounts and raw_credit and not _looks_like_money(raw_credit):
                 warnings.append(
                     ValidationWarning(
                         row_number=row_counter + 1,
@@ -795,6 +881,16 @@ def reconstruct_statement_from_words(
                 )
 
             row_counter += 1
+            if unclear_balance:
+                raw_balance = ""
+                closing_balance = None  # do not report an earlier row's balance as closing
+                warnings.append(
+                    ValidationWarning(
+                        row_number=row_counter,
+                        code="ocr_ambiguous_balance",
+                        message="Balance could not be read safely; left empty.",
+                    )
+                )
             row_conf = _estimate_row_confidence(line, col_words)
             all_confidences.append(row_conf)
 
@@ -823,6 +919,11 @@ def reconstruct_statement_from_words(
                     raw_balance=raw_balance or None,
                     source_page=page_num,
                     ocr_confidence=round(row_conf, 2),
+                    amount_issue=(
+                        f"Could not read one amount from {', '.join(unclear_amounts)}."
+                        if unclear_amounts
+                        else None
+                    ),
                 )
             )
             prev_y_center = line_y
@@ -833,6 +934,13 @@ def reconstruct_statement_from_words(
                 if bal_val is not None and not bal_val.is_nan():
                     closing_balance = -abs(bal_val) if bal_marker == "debit" else bal_val
 
+    warnings.extend(apply_statement_period(rows, all_lines))
+    stated_closing, conflicting_closing = find_stated_closing(all_lines)
+    if stated_closing is not None:
+        closing_balance = stated_closing
+    elif conflicting_closing:
+        closing_balance = None
+
     avg_conf = (sum(all_confidences) / len(all_confidences)) if all_confidences else None
     return OCRTableResult(
         rows=rows,
@@ -842,6 +950,8 @@ def reconstruct_statement_from_words(
         low_confidence_rows=low_conf_rows,
         engine_used=engine_used,
         average_confidence=round(avg_conf, 2) if avg_conf is not None else None,
+        stated_closing=stated_closing,
+        conflicting_closing=conflicting_closing,
     )
 
 
@@ -881,18 +991,73 @@ def extract_transactions_with_ocr(
 ) -> OCRTableResult:
     """End-to-end local OCR pipeline for scanned PDF pages."""
     effective_config = config or OCRConfig()
-    pages_words, engine_name = extract_ocr_words_for_pages(
-        pdf_path,
-        page_indices,
-        effective_config,
+
+    def run(run_config: OCRConfig) -> OCRTableResult:
+        pages_words, engine_name = extract_ocr_words_for_pages(pdf_path, page_indices, run_config)
+        return reconstruct_statement_from_words(
+            pages_words,
+            low_confidence_threshold=run_config.low_confidence_threshold,
+            engine_used=engine_name,
+        )
+
+    def check(candidate: OCRTableResult):
+        return reconcile(
+            candidate.rows,
+            candidate.opening_balance,
+            candidate.stated_closing,
+            candidate.conflicting_closing,
+        )
+
+    result = run(effective_config)
+    outcome = check(result)
+    # Accept the first engine outright only when it is proven complete and fully readable.
+    proven = (
+        outcome.reconciled
+        and result.stated_closing is not None
+        and outcome.usable_rows == len(result.rows)
     )
-    result = reconstruct_statement_from_words(
-        pages_words,
-        low_confidence_threshold=effective_config.low_confidence_threshold,
-        engine_used=engine_name,
-    )
+    if (
+        not proven
+        and effective_config.engine == "auto"
+        and result.engine_used == "tesseract"
+        and _rapidocr_available()
+    ):
+        try:
+            other = run(replace(effective_config, engine="rapidocr"))
+        except (OCREngineUnavailableError, OCRProcessingError):
+            if not result.rows:
+                raise
+        else:
+            other_outcome = check(other)
+
+            def rank(candidate: OCRTableResult, checked) -> tuple:
+                return (
+                    bool(candidate.rows),
+                    checked.reconciled is True,
+                    checked.usable_rows,
+                    -checked.mismatches,
+                )
+
+            # Ties keep the first engine.
+            if rank(other, other_outcome) > rank(result, outcome):
+                result, outcome = other, other_outcome
+
     if not result.rows:
         raise OCRProcessingError(
             "Local OCR completed, but no recognizable bank statement header or transaction rows could be reconstructed."
+        )
+    if outcome.reconciled is None:
+        result.warnings.append(
+            ValidationWarning(
+                code="ocr_reconciliation_unavailable",
+                message="Balances needed to check this statement were not found; please review it.",
+            )
+        )
+    elif not outcome.reconciled:
+        result.warnings.append(
+            ValidationWarning(
+                code="ocr_reconciliation_failed",
+                message="Transactions do not add up to the statement balances; please review it.",
+            )
         )
     return result

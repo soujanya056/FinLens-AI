@@ -40,7 +40,8 @@ def _render_statement_image(rows: list[tuple[str, str, str, str, str, str]]) -> 
         font = ImageFont.truetype("arial.ttf", 26)
         header_font = ImageFont.truetype("arialbd.ttf", 26)
     except OSError:
-        font = ImageFont.load_default()
+        # Pillow's bundled scalable font, so results do not depend on installed fonts.
+        font = ImageFont.load_default(size=26)
         header_font = font
 
     col_xs = [40, 260, 820, 990, 1180, 1380]

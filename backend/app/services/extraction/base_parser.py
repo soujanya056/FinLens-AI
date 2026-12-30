@@ -64,6 +64,8 @@ class RawTransactionRow:
     raw_type: Any = None
     source_page: int | None = None
     ocr_confidence: float | None = None
+    amount_issue: str | None = None  # set when the amount cannot be read safely
+    date_issue: ValidationWarning | None = None  # set when the date cannot be completed safely
 
 
 @dataclass(slots=True)
