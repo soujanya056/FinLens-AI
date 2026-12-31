@@ -17,6 +17,12 @@ import {
   MonthlyCashFlowChart,
   MonthlyIncomeExpenseChart,
 } from "../components/AnalyticsCharts";
+import {
+  CategoriesByCurrency,
+  CurrencySummaryCards,
+  MonthlyByCurrency,
+} from "../components/CurrencyAnalytics";
+import { CurrencySelect } from "../components/CurrencySelect";
 import { DateRangeFilter } from "../components/DateRangeFilter";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -24,13 +30,16 @@ import { LoadingState } from "../components/LoadingState";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   useAnalyticsOverview,
+  useCategoriesByCurrency,
   useCategoryAnalytics,
   useIncomeAnalytics,
   useMonthlyAnalytics,
+  useMonthlyByCurrency,
 } from "../hooks/useAnalytics";
+import { useCurrencyScope } from "../hooks/useCurrencyScope";
 import { useApiHealth, useDatabaseHealth } from "../hooks/useHealth";
 import type { HealthCheckState } from "../types/health";
-import { formatCurrency } from "../utils/currency";
+import { currencyLabel, formatCurrency } from "../utils/currency";
 
 export function DashboardPage() {
   const [startDate, setStartDate] = useState("");
@@ -43,10 +52,14 @@ export function DashboardPage() {
 
   const apiHealth = useApiHealth();
   const dbHealth = useDatabaseHealth();
-  const overviewQuery = useAnalyticsOverview(filterParams);
-  const monthlyQuery = useMonthlyAnalytics(filterParams);
-  const categoryQuery = useCategoryAnalytics(filterParams);
-  const incomeQuery = useIncomeAnalytics(filterParams);
+  const scope = useCurrencyScope(filterParams);
+  const { scopedFilters, singleEnabled, isMixed } = scope;
+  const overviewQuery = useAnalyticsOverview(scopedFilters, singleEnabled);
+  const monthlyQuery = useMonthlyAnalytics(scopedFilters, singleEnabled);
+  const categoryQuery = useCategoryAnalytics(scopedFilters, singleEnabled);
+  const incomeQuery = useIncomeAnalytics(scopedFilters, singleEnabled);
+  const monthlyGroupedQuery = useMonthlyByCurrency(filterParams, isMixed);
+  const categoriesGroupedQuery = useCategoriesByCurrency(filterParams, isMixed);
 
   let apiState: HealthCheckState = "loading";
   if (apiHealth.isSuccess && apiHealth.data.status === "healthy") {
@@ -64,21 +77,8 @@ export function DashboardPage() {
     dbState = "unhealthy";
   }
 
-  const isRefreshing =
-    overviewQuery.isFetching ||
-    monthlyQuery.isFetching ||
-    categoryQuery.isFetching ||
-    incomeQuery.isFetching;
-
-  const handleRefresh = () => {
-    void overviewQuery.refetch();
-    void monthlyQuery.refetch();
-    void categoryQuery.refetch();
-    void incomeQuery.refetch();
-  };
-
   const overview = overviewQuery.data;
-  const currency = overview?.currency ?? "INR";
+  const currency = overview?.currency ?? (scope.activeCurrency || "XXX");
   const hasTransactions = (overview?.all_transactions_count ?? 0) > 0;
   const netValue = overview ? Number.parseFloat(overview.net_cash_flow) : 0;
 
@@ -98,6 +98,7 @@ export function DashboardPage() {
               system connectivity backed by PostgreSQL.
             </p>
           </div>
+          <div className="flex flex-wrap items-end gap-3 lg:shrink-0">
           <DateRangeFilter
             startDate={startDate}
             endDate={endDate}
@@ -107,9 +108,17 @@ export function DashboardPage() {
               setStartDate("");
               setEndDate("");
             }}
-            onRefresh={handleRefresh}
-            isRefreshing={isRefreshing}
+            onRefresh={scope.refresh}
+            isRefreshing={scope.isRefreshing}
           />
+          <CurrencySelect
+            id="dashboard-currency-filter"
+            label="Currency"
+            emptyLabel="All currencies"
+            value={scope.selected}
+            onChange={scope.setSelected}
+          />
+          </div>
         </div>
       </section>
 
@@ -185,13 +194,63 @@ export function DashboardPage() {
         </div>
       </section>
 
-      {overviewQuery.isLoading ? (
+      {scope.summariesQuery.isError ? (
+        <ErrorState
+          title="Currency breakdown unavailable"
+          description="Totals by currency could not be loaded."
+          onRetry={() => void scope.summariesQuery.refetch()}
+        />
+      ) : null}
+
+      {scope.summariesQuery.isLoading || (singleEnabled && overviewQuery.isLoading) ? (
         <LoadingState message="Loading financial summary..." />
+      ) : scope.isSelectionEmpty ? (
+        <EmptyState
+          icon={BarChart3}
+          title={`No ${currencyLabel(scope.selected)} transactions`}
+          description="Choose another currency or widen the date range."
+        />
+      ) : isMixed ? (
+        <>
+          <p className="text-xs text-slate-600">
+            Several currencies are present. Each is totalled separately; amounts are never added
+            together or converted.
+          </p>
+          <CurrencySummaryCards summaries={scope.summaries} />
+          {monthlyGroupedQuery.isLoading ? (
+            <LoadingState message="Loading monthly totals..." />
+          ) : monthlyGroupedQuery.isError ? (
+            <ErrorState title="Could not load monthly totals" description="Try refreshing." />
+          ) : (
+            <MonthlyByCurrency series={monthlyGroupedQuery.data?.series ?? []} />
+          )}
+          {categoriesGroupedQuery.isLoading ? (
+            <LoadingState message="Loading categories..." />
+          ) : categoriesGroupedQuery.isError ? (
+            <ErrorState title="Could not load categories" description="Try refreshing." />
+          ) : (
+            <CategoriesByCurrency groups={categoriesGroupedQuery.data?.currency_groups ?? []} />
+          )}
+          <div className="flex flex-wrap justify-end gap-3">
+            <Link
+              to="/transactions"
+              className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Review Transactions
+            </Link>
+            <Link
+              to="/analytics"
+              className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
+            >
+              Open Detailed Analytics
+            </Link>
+          </div>
+        </>
       ) : overviewQuery.isError ? (
         <ErrorState
           title="Unable to load financial summary"
           description="Verify the backend API is running and check the selected date range."
-          onRetry={handleRefresh}
+          onRetry={scope.refresh}
         />
       ) : !hasTransactions ? (
         <section className="space-y-4">

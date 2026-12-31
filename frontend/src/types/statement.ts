@@ -1,3 +1,5 @@
+import type { CurrencyMetadata } from "./currency";
+
 export type StatementStatus =
   | "uploaded"
   | "processing"
@@ -13,7 +15,7 @@ export interface ValidationWarning {
   message: string;
 }
 
-export interface StatementUploadItem {
+export interface StatementUploadItem extends Partial<CurrencyMetadata> {
   statement_id: string | null;
   filename: string;
   status: StatementStatus;
@@ -34,7 +36,7 @@ export interface StatementUploadResponse {
   failed: number;
 }
 
-export interface StatementDetail {
+export interface StatementDetail extends Partial<CurrencyMetadata> {
   id: string;
   original_filename: string;
   file_type: string;

@@ -5,9 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppRoutes } from "../App";
 import * as analyticsService from "../services/analyticsService";
+import * as currencyService from "../services/currencyService";
 import * as healthService from "../services/healthService";
 
 function mockEmptyAnalytics() {
+  vi.spyOn(currencyService, "fetchCurrencies").mockResolvedValue([]);
+  vi.spyOn(analyticsService, "fetchCurrencySummaries").mockResolvedValue({
+    transfers_excluded: true,
+    currency_summaries: [],
+  });
   vi.spyOn(analyticsService, "fetchAnalyticsOverview").mockResolvedValue({
     currency: "INR",
     available_currencies: [],

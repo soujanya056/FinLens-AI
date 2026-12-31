@@ -14,6 +14,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { CategoryBadge } from "../components/CategoryBadge";
+import { CurrencyConfirmation } from "../components/CurrencyConfirmation";
+import { CurrencySelect } from "../components/CurrencySelect";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
@@ -42,6 +44,7 @@ export function TransactionsPage() {
   const [transactionType, setTransactionType] = useState<TransactionType | "all">("all");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [currencyFilter, setCurrencyFilter] = useState("");
   const [sortBy, setSortBy] = useState<"date" | "amount">("date");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
@@ -63,7 +66,7 @@ export function TransactionsPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [statementFilter, debouncedSearch, categoryFilter, transactionType, startDate, endDate, sortBy, sortOrder]);
+  }, [statementFilter, debouncedSearch, categoryFilter, transactionType, startDate, endDate, currencyFilter, sortBy, sortOrder]);
 
   const statementsQuery = useStatements(1, 50);
   const categoriesQuery = useCategories();
@@ -87,6 +90,7 @@ export function TransactionsPage() {
     transaction_type: transactionType,
     start_date: startDate || undefined,
     end_date: endDate || undefined,
+    currency: currencyFilter || undefined,
     sort_by: sortBy,
     sort_order: sortOrder,
     page,
@@ -179,6 +183,7 @@ export function TransactionsPage() {
     setTransactionType("all");
     setStartDate("");
     setEndDate("");
+    setCurrencyFilter("");
     setSortBy("date");
     setSortOrder("desc");
   };
@@ -220,6 +225,7 @@ export function TransactionsPage() {
 
   const totalPages = txQuery.data?.total_pages ?? 0;
   const items = txQuery.data?.items ?? [];
+  const selectedStatement = availableStatements.find((s) => s.id === statementFilter);
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -242,7 +248,7 @@ export function TransactionsPage() {
           </button>
         </div>
 
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6">
           <div className="lg:col-span-2">
             <label htmlFor="tx-search" className="block text-[11px] font-medium text-slate-500">
               Search description / reference
@@ -323,7 +329,25 @@ export function TransactionsPage() {
               <option value="credit">Credit</option>
             </select>
           </div>
+
+          <CurrencySelect
+            id="tx-currency-filter"
+            label="Currency"
+            emptyLabel="All currencies"
+            value={currencyFilter}
+            onChange={setCurrencyFilter}
+          />
         </div>
+
+        {selectedStatement?.currency_status ? (
+          <CurrencyConfirmation
+            key={selectedStatement.id}
+            statementId={selectedStatement.id}
+            filename={selectedStatement.original_filename}
+            meta={selectedStatement}
+            warnings={selectedStatement.validation_warnings}
+          />
+        ) : null}
 
         <div className="flex flex-wrap items-end justify-between gap-3 border-t border-slate-100 pt-3">
           <div className="flex flex-wrap items-end gap-3">
@@ -419,7 +443,7 @@ export function TransactionsPage() {
           <EmptyState
             icon={ListOrdered}
             title="No transactions match your filters"
-            description="Adjust your search query, category, transaction type, or date range."
+            description="Adjust your search query, category, transaction type, currency, or date range."
           />
         ) : (
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">

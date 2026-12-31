@@ -8,19 +8,29 @@ import {
   MonthlyCashFlowChart,
   MonthlyIncomeExpenseChart,
 } from "../components/AnalyticsCharts";
+import {
+  CategoriesByCurrency,
+  CurrencySummaryCards,
+  CurrencyTrends,
+  MonthlyByCurrency,
+} from "../components/CurrencyAnalytics";
+import { CurrencySelect } from "../components/CurrencySelect";
 import { DateRangeFilter } from "../components/DateRangeFilter";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import {
   useAnalyticsOverview,
+  useCategoriesByCurrency,
   useCategoryAnalytics,
   useIncomeAnalytics,
   useMonthlyAnalytics,
+  useMonthlyByCurrency,
   useSpendingInsights,
 } from "../hooks/useAnalytics";
+import { useCurrencyScope } from "../hooks/useCurrencyScope";
 import { useStatements } from "../hooks/useStatements";
-import { formatCurrency } from "../utils/currency";
+import { currencyLabel, formatCurrency } from "../utils/currency";
 
 export function AnalyticsPage() {
   const [startDate, setStartDate] = useState("");
@@ -34,29 +44,18 @@ export function AnalyticsPage() {
   };
 
   const statementsQuery = useStatements(1, 50);
-  const overviewQuery = useAnalyticsOverview(filterParams);
-  const monthlyQuery = useMonthlyAnalytics(filterParams);
-  const categoryQuery = useCategoryAnalytics(filterParams);
-  const incomeQuery = useIncomeAnalytics(filterParams);
-  const insightsQuery = useSpendingInsights(filterParams);
-
-  const isRefreshing =
-    overviewQuery.isFetching ||
-    monthlyQuery.isFetching ||
-    categoryQuery.isFetching ||
-    incomeQuery.isFetching ||
-    insightsQuery.isFetching;
-
-  const handleRefresh = () => {
-    void overviewQuery.refetch();
-    void monthlyQuery.refetch();
-    void categoryQuery.refetch();
-    void incomeQuery.refetch();
-    void insightsQuery.refetch();
-  };
+  const scope = useCurrencyScope(filterParams);
+  const { scopedFilters, singleEnabled, isMixed } = scope;
+  const overviewQuery = useAnalyticsOverview(scopedFilters, singleEnabled);
+  const monthlyQuery = useMonthlyAnalytics(scopedFilters, singleEnabled);
+  const categoryQuery = useCategoryAnalytics(scopedFilters, singleEnabled);
+  const incomeQuery = useIncomeAnalytics(scopedFilters, singleEnabled);
+  const insightsQuery = useSpendingInsights(scopedFilters, singleEnabled);
+  const monthlyGroupedQuery = useMonthlyByCurrency(filterParams, isMixed);
+  const categoriesGroupedQuery = useCategoriesByCurrency(filterParams, isMixed);
 
   const overview = overviewQuery.data;
-  const currency = overview?.currency ?? "INR";
+  const currency = overview?.currency ?? (scope.activeCurrency || "XXX");
   const hasTransactions = (overview?.all_transactions_count ?? 0) > 0;
   const statements = (statementsQuery.data?.items ?? []).filter((s) => s.status !== "failed");
 
@@ -102,20 +101,64 @@ export function AnalyticsPage() {
                 setStartDate("");
                 setEndDate("");
               }}
-              onRefresh={handleRefresh}
-              isRefreshing={isRefreshing}
+              onRefresh={scope.refresh}
+              isRefreshing={scope.isRefreshing}
+            />
+            <CurrencySelect
+              id="analytics-currency-filter"
+              label="Currency"
+              emptyLabel="All currencies"
+              value={scope.selected}
+              onChange={scope.setSelected}
             />
           </div>
         </div>
       </section>
 
-      {overviewQuery.isLoading ? (
+      {scope.summariesQuery.isError ? (
+        <ErrorState
+          title="Currency breakdown unavailable"
+          description="Totals by currency could not be loaded."
+          onRetry={() => void scope.summariesQuery.refetch()}
+        />
+      ) : null}
+
+      {scope.summariesQuery.isLoading || (singleEnabled && overviewQuery.isLoading) ? (
         <LoadingState message="Computing analytics..." />
+      ) : scope.isSelectionEmpty ? (
+        <EmptyState
+          icon={BarChart3}
+          title={`No ${currencyLabel(scope.selected)} transactions`}
+          description="Choose another currency or widen the date range."
+        />
+      ) : isMixed ? (
+        <>
+          <p className="text-xs text-slate-600">
+            Several currencies are present. Each is shown separately. Select one currency to see
+            averages, largest amounts, income breakdown and insights.
+          </p>
+          <CurrencySummaryCards summaries={scope.summaries} />
+          <CurrencyTrends filters={filterParams} />
+          {monthlyGroupedQuery.isLoading ? (
+            <LoadingState message="Loading monthly totals..." />
+          ) : monthlyGroupedQuery.isError ? (
+            <ErrorState title="Could not load monthly totals" description="Try refreshing." />
+          ) : (
+            <MonthlyByCurrency series={monthlyGroupedQuery.data?.series ?? []} />
+          )}
+          {categoriesGroupedQuery.isLoading ? (
+            <LoadingState message="Loading categories..." />
+          ) : categoriesGroupedQuery.isError ? (
+            <ErrorState title="Could not load categories" description="Try refreshing." />
+          ) : (
+            <CategoriesByCurrency groups={categoriesGroupedQuery.data?.currency_groups ?? []} />
+          )}
+        </>
       ) : overviewQuery.isError ? (
         <ErrorState
           title="Unable to load analytics"
           description="Check that the backend API is running and that your date range is valid."
-          onRetry={handleRefresh}
+          onRetry={scope.refresh}
         />
       ) : !hasTransactions ? (
         <div className="space-y-4">
@@ -210,6 +253,8 @@ export function AnalyticsPage() {
               </p>
             ) : null}
           </section>
+
+          <CurrencyTrends filters={scopedFilters} />
 
           <section aria-label="Monthly and category charts" className="grid gap-6 lg:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">

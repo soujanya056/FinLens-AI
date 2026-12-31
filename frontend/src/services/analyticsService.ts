@@ -7,6 +7,13 @@ import type {
   MonthlyAnalyticsResponse,
   SpendingInsightsResponse,
 } from "../types/analytics";
+import type {
+  CategoriesByCurrencyResponse,
+  CurrencySummariesResponse,
+  CurrencyTrendsResponse,
+  MonthlyByCurrencyResponse,
+  TrendGranularity,
+} from "../types/currency";
 
 function cleanParams(params: AnalyticsFilterParams): Record<string, string> {
   const query: Record<string, string> = {};
@@ -60,4 +67,28 @@ export async function fetchSpendingInsights(
     params: cleanParams(params),
   });
   return response.data;
+}
+
+async function getGrouped<T>(path: string, params: Record<string, string>): Promise<T> {
+  const response = await apiClient.get<T>(`/api/v1/analytics/${path}`, { params });
+  return response.data;
+}
+
+export function fetchCurrencySummaries(params: AnalyticsFilterParams = {}) {
+  return getGrouped<CurrencySummariesResponse>("currencies", cleanParams(params));
+}
+
+export function fetchMonthlyByCurrency(params: AnalyticsFilterParams = {}) {
+  return getGrouped<MonthlyByCurrencyResponse>("monthly/by-currency", cleanParams(params));
+}
+
+export function fetchCategoriesByCurrency(params: AnalyticsFilterParams = {}) {
+  return getGrouped<CategoriesByCurrencyResponse>("categories/by-currency", cleanParams(params));
+}
+
+export function fetchCurrencyTrends(
+  granularity: TrendGranularity,
+  params: AnalyticsFilterParams = {},
+) {
+  return getGrouped<CurrencyTrendsResponse>("trends", { ...cleanParams(params), granularity });
 }

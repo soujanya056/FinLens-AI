@@ -10,6 +10,7 @@ export interface TransactionFilterParams {
   statement_id?: string;
   search?: string;
   category?: string;
+  currency?: string;
   transaction_type?: TransactionType | "all";
   start_date?: string;
   end_date?: string;
@@ -39,6 +40,7 @@ export async function searchTransactions(
   if (params.transaction_type && params.transaction_type !== "all") {
     query.transaction_type = params.transaction_type;
   }
+  if (params.currency) query.currency = params.currency;
   if (params.start_date) query.start_date = params.start_date;
   if (params.end_date) query.end_date = params.end_date;
 

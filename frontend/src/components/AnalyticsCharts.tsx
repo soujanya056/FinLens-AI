@@ -16,7 +16,7 @@ import {
 } from "recharts";
 
 import type { CategoryBreakdownItem, MonthlyTrendItem } from "../types/analytics";
-import { formatCurrency, formatShortMonth } from "../utils/currency";
+import { formatAxisValue, formatCurrency, formatShortMonth } from "../utils/currency";
 
 interface ChartEmptyProps {
   message: string;
@@ -31,19 +31,9 @@ function ChartEmpty({ message }: ChartEmptyProps) {
   );
 }
 
-function formatAxisTick(value: number): string {
-  if (Math.abs(value) >= 100000) {
-    return `${(value / 100000).toFixed(1)}L`;
-  }
-  if (Math.abs(value) >= 1000) {
-    return `${(value / 1000).toFixed(0)}k`;
-  }
-  return `${value}`;
-}
-
 function tooltipValueToString(value: unknown, currency: string): string {
-  if (typeof value === "number" || typeof value === "string") {
-    return formatCurrency(value, currency);
+  if (typeof value === "number") {
+    return formatCurrency(currency === "JPY" ? value.toFixed(0) : value.toFixed(2), currency);
   }
   return formatCurrency(null, currency);
 }
@@ -73,7 +63,7 @@ export function MonthlyIncomeExpenseChart({
         <BarChart data={data} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
           <XAxis dataKey="month" tick={{ fontSize: 12, fill: "#64748b" }} />
-          <YAxis tickFormatter={formatAxisTick} tick={{ fontSize: 12, fill: "#64748b" }} />
+          <YAxis tickFormatter={(value: number) => formatAxisValue(value, currency)} tick={{ fontSize: 12, fill: "#64748b" }} />
           <Tooltip
             formatter={(value, name) => [
               tooltipValueToString(value, currency),
@@ -118,7 +108,7 @@ export function MonthlyCashFlowChart({
         <LineChart data={data} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
           <XAxis dataKey="month" tick={{ fontSize: 12, fill: "#64748b" }} />
-          <YAxis tickFormatter={formatAxisTick} tick={{ fontSize: 12, fill: "#64748b" }} />
+          <YAxis tickFormatter={(value: number) => formatAxisValue(value, currency)} tick={{ fontSize: 12, fill: "#64748b" }} />
           <Tooltip
             formatter={(value) => [tooltipValueToString(value, currency), "Net Cash Flow"]}
             contentStyle={{
@@ -224,7 +214,7 @@ export function IncomeCategoryBarChart({
         <BarChart data={data} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
           <XAxis dataKey="category" tick={{ fontSize: 11, fill: "#64748b" }} />
-          <YAxis tickFormatter={formatAxisTick} tick={{ fontSize: 12, fill: "#64748b" }} />
+          <YAxis tickFormatter={(value: number) => formatAxisValue(value, currency)} tick={{ fontSize: 12, fill: "#64748b" }} />
           <Tooltip
             formatter={(value) => [tooltipValueToString(value, currency), "Income"]}
             contentStyle={{

@@ -1,4 +1,3 @@
-import axios from "axios";
 import {
   AlertTriangle,
   ArrowRight,
@@ -12,10 +11,14 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import { Link } from "react-router-dom";
 
+import {
+  CurrencyConfirmation,
+  CurrencyStatusBadge,
+} from "../components/CurrencyConfirmation";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
@@ -25,7 +28,9 @@ import {
   useUploadStatements,
 } from "../hooks/useStatements";
 import type { StatementStatus, StatementUploadItem } from "../types/statement";
+import { apiErrorMessage } from "../utils/apiError";
 import { cn } from "../utils/cn";
+import { formatCurrency } from "../utils/currency";
 
 const SUPPORTED_EXTENSIONS = [".pdf", ".csv", ".xlsx", ".xls"];
 const MAX_FILE_SIZE_MB = 10;
@@ -97,17 +102,6 @@ function extractionModeClasses(mode?: string | null): string {
   return "border-slate-200 bg-slate-50 text-slate-600";
 }
 
-function extractApiError(error: unknown): string {
-  if (axios.isAxiosError<{ detail?: string }>(error)) {
-    const detail = error.response?.data?.detail;
-    if (typeof detail === "string" && detail.trim()) {
-      return detail;
-    }
-    return error.message || "Upload failed. Please verify the backend is running.";
-  }
-  return "An unexpected error occurred while uploading statements.";
-}
-
 export function UploadPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -116,6 +110,8 @@ export function UploadPage() {
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [uploadResults, setUploadResults] = useState<StatementUploadItem[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [currencyRowId, setCurrencyRowId] = useState<string | null>(null);
 
   const uploadMutation = useUploadStatements((percent) => setUploadProgress(percent));
   const statementsQuery = useStatements(1, 20);
@@ -205,7 +201,9 @@ export function UploadPage() {
       setUploadResults(response.results);
       setSelectedFiles([]);
     } catch (error) {
-      setUploadError(extractApiError(error));
+      setUploadError(
+        apiErrorMessage(error, "Upload failed. Please verify the backend is running."),
+      );
     } finally {
       setUploadProgress(0);
     }
@@ -457,7 +455,9 @@ export function UploadPage() {
                       <span>
                         Opening balance:{" "}
                         <strong className="tabular-nums text-slate-900">
-                          {result.opening_balance}
+                          {result.currency
+                            ? formatCurrency(result.opening_balance, result.currency)
+                            : result.opening_balance}
                         </strong>
                       </span>
                     ) : null}
@@ -465,7 +465,9 @@ export function UploadPage() {
                       <span>
                         Closing balance:{" "}
                         <strong className="tabular-nums text-slate-900">
-                          {result.closing_balance}
+                          {result.currency
+                            ? formatCurrency(result.closing_balance, result.currency)
+                            : result.closing_balance}
                         </strong>
                       </span>
                     ) : null}
@@ -488,6 +490,33 @@ export function UploadPage() {
                         </li>
                       ) : null}
                     </ul>
+                  </div>
+                ) : null}
+
+                {result.statement_id && result.status !== "failed" && result.currency_status ? (
+                  <div className="mt-4">
+                    <CurrencyConfirmation
+                      statementId={result.statement_id}
+                      filename={result.filename}
+                      meta={result}
+                      warnings={result.warnings}
+                      onUpdated={(updated) =>
+                        setUploadResults((prev) =>
+                          prev.map((item) =>
+                            item.statement_id === updated.id
+                              ? {
+                                  ...item,
+                                  currency: updated.currency,
+                                  currency_status: updated.currency_status,
+                                  currency_source: updated.currency_source,
+                                  currency_confidence: updated.currency_confidence,
+                                  is_currency_confirmed: updated.is_currency_confirmed,
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
                   </div>
                 ) : null}
 
@@ -539,6 +568,7 @@ export function UploadPage() {
                     <th className="px-4 py-3">File</th>
                     <th className="px-4 py-3">Type</th>
                     <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Currency</th>
                     <th className="px-4 py-3 text-right">Transactions</th>
                     <th className="px-4 py-3 text-right">Warnings</th>
                     <th className="px-4 py-3 text-right">Actions</th>
@@ -546,7 +576,8 @@ export function UploadPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {statementsQuery.data.items.map((stmt) => (
-                    <tr key={stmt.id} className="hover:bg-slate-50">
+                    <Fragment key={stmt.id}>
+                    <tr className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <p className="font-medium text-slate-900">{stmt.original_filename}</p>
                         <p className="text-xs text-slate-500">{formatBytes(stmt.file_size)}</p>
@@ -573,6 +604,24 @@ export function UploadPage() {
                             >
                               {formatExtractionMode(stmt.extraction_mode)}
                             </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="flex flex-col items-start gap-1">
+                          <CurrencyStatusBadge meta={stmt} />
+                          {stmt.status !== "failed" && stmt.currency_status ? (
+                            <button
+                              type="button"
+                              aria-expanded={currencyRowId === stmt.id}
+                              aria-label={`Set currency for ${stmt.original_filename}`}
+                              onClick={() =>
+                                setCurrencyRowId(currencyRowId === stmt.id ? null : stmt.id)
+                              }
+                              className="text-[11px] font-medium text-sky-700 underline"
+                            >
+                              {stmt.is_currency_confirmed ? "Change" : "Confirm"}
+                            </button>
                           ) : null}
                         </div>
                       </td>
@@ -604,6 +653,19 @@ export function UploadPage() {
                         </div>
                       </td>
                     </tr>
+                    {currencyRowId === stmt.id ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 pb-3">
+                          <CurrencyConfirmation
+                            statementId={stmt.id}
+                            filename={stmt.original_filename}
+                            meta={stmt}
+                            warnings={stmt.validation_warnings}
+                          />
+                        </td>
+                      </tr>
+                    ) : null}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

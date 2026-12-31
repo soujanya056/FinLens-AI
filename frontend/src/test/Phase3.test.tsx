@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AnalyticsPage } from "../pages/AnalyticsPage";
 import { DashboardPage } from "../pages/DashboardPage";
 import { TransactionsPage } from "../pages/TransactionsPage";
 import * as analyticsService from "../services/analyticsService";
 import * as categoryService from "../services/categoryService";
+import * as currencyService from "../services/currencyService";
 import * as healthService from "../services/healthService";
 import * as statementService from "../services/statementService";
 
@@ -48,6 +49,20 @@ const SAMPLE_CATEGORIES = [
 ];
 
 describe("Phase 3 Dashboard, Analytics & Transactions (unit/component tests)", () => {
+  // Currency endpoints added in Phase 4E; an empty breakdown keeps the single-currency view.
+  beforeEach(() => {
+    vi.spyOn(analyticsService, "fetchCurrencySummaries").mockResolvedValue({
+      transfers_excluded: true,
+      currency_summaries: [],
+    });
+    vi.spyOn(analyticsService, "fetchCurrencyTrends").mockResolvedValue({
+      granularity: "monthly",
+      transfers_excluded: true,
+      series: [],
+    });
+    vi.spyOn(currencyService, "fetchCurrencies").mockResolvedValue([]);
+  });
+
   it("renders dashboard summary cards and responds to date filter", async () => {
     vi.spyOn(healthService, "fetchApiHealth").mockResolvedValue({
       app_name: "FinLens AI",
