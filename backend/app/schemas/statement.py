@@ -7,6 +7,9 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, field_serializer
 
+from app.services.currency.detector import CurrencyStatus
+from app.services.currency.registry import UNKNOWN_CURRENCY, format_decimal_for_currency
+
 
 StatementStatus = Literal[
     "uploaded",
@@ -36,6 +39,11 @@ class StatementUploadItem(BaseModel):
     extraction_mode: str | None = None
     opening_balance: Decimal | None = None
     closing_balance: Decimal | None = None
+    currency: str = UNKNOWN_CURRENCY
+    currency_status: CurrencyStatus = "unknown"
+    currency_source: str = "none"
+    currency_confidence: Decimal | None = None
+    is_currency_confirmed: bool = False
     total_transactions: int = 0
     warnings_count: int = 0
     warnings: list[ValidationWarningSchema] = []
@@ -46,7 +54,13 @@ class StatementUploadItem(BaseModel):
     def serialize_optional_balance(self, value: Decimal | None) -> str | None:
         if value is None:
             return None
-        return f"{value:.2f}"
+        return format_decimal_for_currency(value, self.currency)
+
+    @field_serializer("currency_confidence")
+    def serialize_currency_confidence(self, value: Decimal | None) -> str | None:
+        if value is None:
+            return None
+        return f"{value:.3f}"
 
 
 class StatementUploadResponse(BaseModel):
@@ -74,6 +88,11 @@ class StatementDetailResponse(BaseModel):
     extraction_mode: str | None = None
     opening_balance: Decimal | None = None
     closing_balance: Decimal | None = None
+    currency: str = UNKNOWN_CURRENCY
+    currency_status: CurrencyStatus = "unknown"
+    currency_source: str = "none"
+    currency_confidence: Decimal | None = None
+    is_currency_confirmed: bool = False
     extraction_error: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -82,7 +101,13 @@ class StatementDetailResponse(BaseModel):
     def serialize_optional_balance(self, value: Decimal | None) -> str | None:
         if value is None:
             return None
-        return f"{value:.2f}"
+        return format_decimal_for_currency(value, self.currency)
+
+    @field_serializer("currency_confidence")
+    def serialize_currency_confidence(self, value: Decimal | None) -> str | None:
+        if value is None:
+            return None
+        return f"{value:.3f}"
 
 
 class StatementListResponse(BaseModel):
@@ -98,7 +123,8 @@ class StatementListResponse(BaseModel):
 class TransactionResponse(BaseModel):
     """Normalized transaction record returned by the API.
 
-    Decimal amounts are serialized as fixed 2-decimal strings to avoid float rounding.
+    Decimal amounts are serialized as currency-precision strings (e.g. 0 decimals for JPY,
+    2 decimals for other currencies) to avoid float rounding.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -126,7 +152,7 @@ class TransactionResponse(BaseModel):
     def serialize_optional_decimal(self, value: Decimal | None) -> str | None:
         if value is None:
             return None
-        return f"{value:.2f}"
+        return format_decimal_for_currency(value, self.currency)
 
     @field_serializer("categorization_confidence")
     def serialize_confidence(self, value: Decimal | None) -> str | None:
@@ -136,7 +162,7 @@ class TransactionResponse(BaseModel):
 
     @field_serializer("amount")
     def serialize_amount(self, value: Decimal) -> str:
-        return f"{value:.2f}"
+        return format_decimal_for_currency(value, self.currency)
 
 
 class TransactionListResponse(BaseModel):
@@ -162,11 +188,21 @@ class StatementSummaryResponse(BaseModel):
     total_credit: Decimal
     net_amount: Decimal
     currency: str
+    currency_status: CurrencyStatus = "unknown"
+    currency_source: str = "none"
+    currency_confidence: Decimal | None = None
+    is_currency_confirmed: bool = False
     warnings_count: int
 
     @field_serializer("total_debit", "total_credit", "net_amount")
     def serialize_summary_decimal(self, value: Decimal) -> str:
-        return f"{value:.2f}"
+        return format_decimal_for_currency(value, self.currency)
+
+    @field_serializer("currency_confidence")
+    def serialize_currency_confidence(self, value: Decimal | None) -> str | None:
+        if value is None:
+            return None
+        return f"{value:.3f}"
 
 
 class DeleteStatementResponse(BaseModel):

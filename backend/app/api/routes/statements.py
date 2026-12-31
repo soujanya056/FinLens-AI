@@ -4,10 +4,12 @@ from typing import Literal
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
+from app.schemas.currency import UpdateStatementCurrencyRequest
 from app.schemas.statement import (
     DeleteStatementResponse,
     StatementDetailResponse,
@@ -22,6 +24,8 @@ from app.services.file_storage import (
     read_and_validate_upload,
 )
 from app.services.statement_service import (
+    CurrencyValidationError,
+    confirm_statement_currency,
     delete_statement,
     get_statement_by_id,
     get_statement_summary,
@@ -173,7 +177,6 @@ def get_statement_transactions(
 def get_statement_extraction_summary(
     statement_id: uuid.UUID,
     db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
 ) -> StatementSummaryResponse:
     """Return extraction-level transaction counts and debit/credit totals."""
     statement = get_statement_by_id(db, statement_id)
@@ -182,7 +185,39 @@ def get_statement_extraction_summary(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Statement not found.",
         )
-    return get_statement_summary(db, statement, default_currency=settings.default_currency)
+    return get_statement_summary(db, statement)
+
+
+@router.patch(
+    "/{statement_id}/currency",
+    response_model=StatementDetailResponse,
+    summary="Manually confirm or correct a statement currency",
+)
+def update_statement_currency(
+    statement_id: uuid.UUID,
+    payload: UpdateStatementCurrencyRequest,
+    db: Session = Depends(get_db),
+) -> StatementDetailResponse:
+    """Atomically set a statement's currency and cascade it to all child transactions."""
+    statement = get_statement_by_id(db, statement_id)
+    if statement is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Statement not found.",
+        )
+    try:
+        updated = confirm_statement_currency(db, statement, payload.currency)
+    except CurrencyValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update statement currency.",
+        ) from exc
+    return StatementDetailResponse.model_validate(updated)
 
 
 @router.delete(

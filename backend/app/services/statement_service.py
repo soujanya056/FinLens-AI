@@ -1,11 +1,11 @@
 """Statement upload, extraction orchestration, and PostgreSQL persistence service."""
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import logging
 import math
 import uuid
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -17,7 +17,8 @@ from app.schemas.statement import (
     ValidationWarningSchema,
 )
 from app.services.categorization.categorizer import get_default_categorizer
-from app.services.currency.registry import UNKNOWN_CURRENCY
+from app.services.currency.detector import CurrencyStatus
+from app.services.currency.registry import UNKNOWN_CURRENCY, is_supported_currency
 from app.services.extraction.base_parser import ExtractionError, ValidationWarning
 from app.services.extraction.normalizer import normalize_transactions
 from app.services.extraction.ocr_service import OCRConfig
@@ -31,6 +32,49 @@ from app.services.file_storage import (
 
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
+_VALID_CURRENCY_STATUSES: set[str] = {
+    "detected",
+    "uncertain",
+    "unknown",
+    "confirmed",
+    "unverified",
+}
+
+
+class CurrencyValidationError(ValueError):
+    """Raised when an invalid or unsupported currency code is supplied."""
+
+
+def _parse_confidence(raw_value: object) -> Decimal | None:
+    if raw_value is None:
+        return None
+    try:
+        conf = Decimal(str(raw_value)).quantize(Decimal("0.001"))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if Decimal("0.000") <= conf <= Decimal("1.000"):
+        return conf
+    return None
+
+
+def _build_currency_metadata(
+    detection: dict[str, object] | None,
+    applied_currency: str,
+) -> tuple[str, CurrencyStatus, str, Decimal | None, bool]:
+    """Derive persisted statement currency metadata from Phase 4B detection output."""
+    detection = detection or {}
+    raw_status = str(detection.get("status") or "unknown")
+    status: CurrencyStatus = (
+        raw_status if raw_status in _VALID_CURRENCY_STATUSES else "unknown"  # type: ignore[assignment]
+    )
+    source = str(detection.get("source") or "none")[:32]
+    confidence = _parse_confidence(detection.get("confidence"))
+
+    if applied_currency != UNKNOWN_CURRENCY and status == "detected":
+        return applied_currency, "detected", source, confidence, False
+    if status == "uncertain":
+        return UNKNOWN_CURRENCY, "uncertain", source, confidence, False
+    return UNKNOWN_CURRENCY, "unknown", source, confidence, False
 
 
 def resolve_statement_currency(
@@ -126,9 +170,15 @@ def process_validated_statement(
         parsed = parser.parse(file_path)
         all_warnings.extend(parsed.warnings)
 
-        statement_currency, currency_warning = resolve_statement_currency(
-            parsed.metadata.get("currency_detection")
-        )
+        detection = parsed.metadata.get("currency_detection")
+        statement_currency, currency_warning = resolve_statement_currency(detection)
+        (
+            persisted_currency,
+            currency_status,
+            currency_source,
+            currency_confidence,
+            is_currency_confirmed,
+        ) = _build_currency_metadata(detection, statement_currency)
         normalized, norm_warnings = normalize_transactions(
             parsed.rows,
             default_currency=statement_currency,
@@ -202,6 +252,11 @@ def process_validated_statement(
         statement.closing_balance = (
             closing_balance if isinstance(closing_balance, Decimal) else None
         )
+        statement.currency = persisted_currency
+        statement.currency_status = currency_status
+        statement.currency_source = currency_source
+        statement.currency_confidence = currency_confidence
+        statement.is_currency_confirmed = is_currency_confirmed
         statement.extraction_error = None
         statement.status = "completed_with_warnings" if all_warnings else "completed"
         db.commit()
@@ -218,6 +273,11 @@ def process_validated_statement(
             extraction_mode=statement.extraction_mode,
             opening_balance=statement.opening_balance,
             closing_balance=statement.closing_balance,
+            currency=statement.currency,
+            currency_status=statement.currency_status,  # type: ignore[arg-type]
+            currency_source=statement.currency_source,
+            currency_confidence=statement.currency_confidence,
+            is_currency_confirmed=statement.is_currency_confirmed,
             total_transactions=len(tx_models),
             warnings_count=len(all_warnings),
             warnings=_to_warning_schemas(all_warnings),
@@ -325,7 +385,6 @@ def list_statement_transactions(
 def get_statement_summary(
     db: Session,
     statement: Statement,
-    default_currency: str = "INR",
 ) -> StatementSummaryResponse:
     """Compute extraction-level debit/credit totals deterministically in SQL (no floats/LLM)."""
     agg_stmt = select(
@@ -351,12 +410,6 @@ def get_statement_summary(
     total_debit_dec = Decimal(str(total_debit))
     total_credit_dec = Decimal(str(total_credit))
 
-    currency = db.scalar(
-        select(Transaction.currency)
-        .where(Transaction.statement_id == statement.id)
-        .limit(1)
-    ) or default_currency
-
     return StatementSummaryResponse(
         statement_id=statement.id,
         status=statement.status,  # type: ignore[arg-type]
@@ -367,9 +420,44 @@ def get_statement_summary(
         total_debit=total_debit_dec,
         total_credit=total_credit_dec,
         net_amount=total_credit_dec - total_debit_dec,
-        currency=currency,
+        currency=statement.currency,
+        currency_status=statement.currency_status,  # type: ignore[arg-type]
+        currency_source=statement.currency_source,
+        currency_confidence=statement.currency_confidence,
+        is_currency_confirmed=statement.is_currency_confirmed,
         warnings_count=statement.warnings_count,
     )
+
+
+def confirm_statement_currency(
+    db: Session,
+    statement: Statement,
+    currency_code: str,
+) -> Statement:
+    """Atomically confirm or correct a statement's currency and cascade to all child rows."""
+    normalized = currency_code.strip().upper()
+    if not is_supported_currency(normalized):
+        raise CurrencyValidationError(f"Unsupported currency code '{currency_code}'.")
+
+    try:
+        statement.currency = normalized
+        statement.currency_status = "confirmed"
+        statement.currency_source = "manual"
+        statement.currency_confidence = Decimal("1.000")
+        statement.is_currency_confirmed = True
+        db.execute(
+            update(Transaction)
+            .where(Transaction.statement_id == statement.id)
+            .values(currency=normalized)
+        )
+        db.commit()
+        db.refresh(statement)
+    except SQLAlchemyError:
+        db.rollback()
+        logger.error("Failed to update statement currency atomically.")
+        raise
+
+    return statement
 
 
 def delete_statement(
