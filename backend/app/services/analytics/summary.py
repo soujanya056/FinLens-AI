@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session
 from app.models.statement import Transaction
 from app.services.analytics.common import (
     ZERO,
+    build_currency_display_meta,
     is_transfer_condition,
     non_transfer_condition,
+    quantize_for_currency,
     quantize_money,
 )
 
@@ -111,3 +113,89 @@ def compute_financial_overview(
         "largest_debit": quantize_money(largest_debit_raw) if largest_debit_raw is not None else None,
         "largest_credit": quantize_money(largest_credit_raw) if largest_credit_raw is not None else None,
     }
+
+
+def compute_currency_summaries(
+    db: Session,
+    *,
+    filters: list,
+) -> list[dict[str, object]]:
+    """Compute separate debit/credit/transfer summaries grouped by Transaction.currency."""
+    not_transfer = non_transfer_condition()
+    is_transfer = is_transfer_condition()
+
+    rows = db.execute(
+        select(
+            Transaction.currency.label("currency"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            (Transaction.transaction_type == "debit") & not_transfer,
+                            Transaction.debit,
+                        ),
+                        else_=ZERO,
+                    )
+                ),
+                ZERO,
+            ).label("total_debit"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            (Transaction.transaction_type == "credit") & not_transfer,
+                            Transaction.credit,
+                        ),
+                        else_=ZERO,
+                    )
+                ),
+                ZERO,
+            ).label("total_credit"),
+            func.coalesce(
+                func.sum(case(((Transaction.transaction_type == "debit") & not_transfer, 1), else_=0)),
+                0,
+            ).label("debit_count"),
+            func.coalesce(
+                func.sum(case(((Transaction.transaction_type == "credit") & not_transfer, 1), else_=0)),
+                0,
+            ).label("credit_count"),
+            func.coalesce(
+                func.sum(case((not_transfer, 1), else_=0)),
+                0,
+            ).label("included_count"),
+            func.count(Transaction.id).label("all_count"),
+            func.coalesce(
+                func.sum(case((is_transfer, 1), else_=0)),
+                0,
+            ).label("excluded_transfer_count"),
+            func.coalesce(
+                func.sum(case((is_transfer, Transaction.amount), else_=ZERO)),
+                ZERO,
+            ).label("excluded_transfer_amount"),
+        )
+        .where(*filters)
+        .group_by(Transaction.currency)
+        .order_by(Transaction.currency.asc())
+    ).all()
+
+    summaries: list[dict[str, object]] = []
+    for row in rows:
+        code = str(row.currency)
+        total_debit = quantize_for_currency(row.total_debit, code)
+        total_credit = quantize_for_currency(row.total_credit, code)
+        excluded_amount = quantize_for_currency(row.excluded_transfer_amount, code)
+        summaries.append(
+            {
+                **build_currency_display_meta(code),
+                "total_debit": total_debit,
+                "total_credit": total_credit,
+                "net_amount": total_credit - total_debit,
+                "debit_count": int(row.debit_count),
+                "credit_count": int(row.credit_count),
+                "transaction_count": int(row.included_count),
+                "all_transactions_count": int(row.all_count),
+                "excluded_transfer_count": int(row.excluded_transfer_count),
+                "excluded_transfer_amount": excluded_amount,
+            }
+        )
+    return summaries

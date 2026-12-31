@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.statement import Transaction
 from app.services.analytics.category_analysis import (
+    compute_categories_by_currency,
     compute_expense_categories,
     compute_income_analysis,
     compute_monthly_category_expenses,
@@ -15,11 +16,20 @@ from app.services.analytics.category_analysis import (
 from app.services.analytics.common import (
     ZERO,
     build_base_filters,
-    quantize_money,
+    quantize_for_currency,
     resolve_analytics_currency,
+    validate_analytics_currency_filter,
 )
-from app.services.analytics.summary import compute_financial_overview
-from app.services.analytics.trends import compute_monthly_trends
+from app.services.analytics.summary import (
+    compute_currency_summaries,
+    compute_financial_overview,
+)
+from app.services.analytics.trends import (
+    TrendGranularity,
+    compute_monthly_trends,
+    compute_trends_by_currency,
+)
+from app.services.currency.registry import UNKNOWN_CURRENCY, format_decimal_for_currency
 
 
 def _scoped_filters(
@@ -46,6 +56,137 @@ def _scoped_filters(
     return scoped, resolved_currency, available_currencies
 
 
+def _grouped_filters(
+    *,
+    start_date: date | None,
+    end_date: date | None,
+    statement_id: uuid.UUID | None,
+    currency: str | None,
+) -> list:
+    filters = build_base_filters(
+        start_date=start_date,
+        end_date=end_date,
+        statement_id=statement_id,
+    )
+    validated_currency = validate_analytics_currency_filter(currency)
+    if validated_currency is not None:
+        filters.append(Transaction.currency == validated_currency)
+    return filters
+
+
+def get_currency_summaries(
+    db: Session,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    statement_id: uuid.UUID | None = None,
+    currency: str | None = None,
+) -> dict[str, object]:
+    """Return separate per-currency financial summaries without mixing currencies."""
+    filters = _grouped_filters(
+        start_date=start_date,
+        end_date=end_date,
+        statement_id=statement_id,
+        currency=currency,
+    )
+    summaries = compute_currency_summaries(db, filters=filters)
+    return {
+        "transfers_excluded": True,
+        "currency_summaries": summaries,
+    }
+
+
+def get_monthly_by_currency(
+    db: Session,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    statement_id: uuid.UUID | None = None,
+    currency: str | None = None,
+) -> dict[str, object]:
+    """Return monthly aggregates grouped separately by currency."""
+    filters = _grouped_filters(
+        start_date=start_date,
+        end_date=end_date,
+        statement_id=statement_id,
+        currency=currency,
+    )
+    series = compute_trends_by_currency(db, filters=filters, granularity="monthly")
+    return {
+        "transfers_excluded": True,
+        "series": [
+            {
+                "currency": s["currency"],
+                "symbol": s["symbol"],
+                "name": s["name"],
+                "decimal_places": s["decimal_places"],
+                "is_known": s["is_known"],
+                "months": [
+                    {
+                        "month": pt["period"],
+                        "total_debit": pt["total_debit"],
+                        "total_credit": pt["total_credit"],
+                        "net_amount": pt["net_amount"],
+                        "transaction_count": pt["transaction_count"],
+                        "all_transactions_count": pt["all_transactions_count"],
+                        "excluded_transfer_count": pt["excluded_transfer_count"],
+                        "excluded_transfer_amount": pt["excluded_transfer_amount"],
+                    }
+                    for pt in s["points"]
+                ],
+            }
+            for s in series
+        ],
+    }
+
+
+def get_categories_by_currency(
+    db: Session,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    statement_id: uuid.UUID | None = None,
+    currency: str | None = None,
+) -> dict[str, object]:
+    """Return category-wise debit/credit aggregates grouped separately by currency."""
+    filters = _grouped_filters(
+        start_date=start_date,
+        end_date=end_date,
+        statement_id=statement_id,
+        currency=currency,
+    )
+    groups = compute_categories_by_currency(db, filters=filters)
+    return {
+        "transfers_excluded": True,
+        "income_categories_excluded_from_expenses": True,
+        "currency_groups": groups,
+    }
+
+
+def get_currency_trends(
+    db: Session,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    statement_id: uuid.UUID | None = None,
+    currency: str | None = None,
+    granularity: TrendGranularity = "monthly",
+) -> dict[str, object]:
+    """Return chart-ready daily or monthly series grouped separately by currency."""
+    filters = _grouped_filters(
+        start_date=start_date,
+        end_date=end_date,
+        statement_id=statement_id,
+        currency=currency,
+    )
+    series = compute_trends_by_currency(db, filters=filters, granularity=granularity)
+    return {
+        "granularity": granularity,
+        "transfers_excluded": True,
+        "series": series,
+    }
+
+
 def get_analytics_overview(
     db: Session,
     *,
@@ -53,7 +194,7 @@ def get_analytics_overview(
     end_date: date | None = None,
     statement_id: uuid.UUID | None = None,
     currency: str | None = None,
-    default_currency: str = "INR",
+    default_currency: str = UNKNOWN_CURRENCY,
 ) -> dict[str, object]:
     scoped, resolved_currency, available = _scoped_filters(
         db,
@@ -79,7 +220,7 @@ def get_monthly_analytics(
     end_date: date | None = None,
     statement_id: uuid.UUID | None = None,
     currency: str | None = None,
-    default_currency: str = "INR",
+    default_currency: str = UNKNOWN_CURRENCY,
 ) -> dict[str, object]:
     scoped, resolved_currency, _ = _scoped_filters(
         db,
@@ -104,7 +245,7 @@ def get_category_analytics(
     end_date: date | None = None,
     statement_id: uuid.UUID | None = None,
     currency: str | None = None,
-    default_currency: str = "INR",
+    default_currency: str = UNKNOWN_CURRENCY,
 ) -> dict[str, object]:
     scoped, resolved_currency, _ = _scoped_filters(
         db,
@@ -131,7 +272,7 @@ def get_income_analytics(
     end_date: date | None = None,
     statement_id: uuid.UUID | None = None,
     currency: str | None = None,
-    default_currency: str = "INR",
+    default_currency: str = UNKNOWN_CURRENCY,
 ) -> dict[str, object]:
     scoped, resolved_currency, _ = _scoped_filters(
         db,
@@ -156,7 +297,7 @@ def get_spending_insights(
     end_date: date | None = None,
     statement_id: uuid.UUID | None = None,
     currency: str | None = None,
-    default_currency: str = "INR",
+    default_currency: str = UNKNOWN_CURRENCY,
 ) -> dict[str, object]:
     """Generate strictly deterministic insights grounded in SQL aggregates."""
     scoped, resolved_currency, _ = _scoped_filters(
@@ -183,13 +324,14 @@ def get_spending_insights(
         top = categories[0]
         highest_spending_category = str(top["category"])
         highest_spending_category_amount = Decimal(str(top["total_amount"]))
+        top_amt_str = format_decimal_for_currency(highest_spending_category_amount, resolved_currency)
         insights.append(
             {
                 "code": "highest_spending_category",
                 "title": "Highest spending category",
                 "description": (
                     f"{highest_spending_category} accounts for {top['percentage']:.2f}% "
-                    f"({resolved_currency} {highest_spending_category_amount:.2f}) of categorized expenses."
+                    f"({resolved_currency} {top_amt_str}) of categorized expenses."
                 ),
             }
         )
@@ -202,7 +344,9 @@ def get_spending_insights(
         avg_raw = sum((Decimal(str(m["expenses"])) for m in expense_months), ZERO) / Decimal(
             len(expense_months)
         )
-        average_monthly_expenses = quantize_money(avg_raw)
+        average_monthly_expenses = quantize_for_currency(avg_raw, resolved_currency)
+        peak_amt_str = format_decimal_for_currency(highest_expense_month_amount, resolved_currency)
+        avg_amt_str = format_decimal_for_currency(average_monthly_expenses, resolved_currency)
 
         insights.append(
             {
@@ -210,7 +354,7 @@ def get_spending_insights(
                 "title": "Month with highest expenses",
                 "description": (
                     f"{highest_expense_month} had the highest recorded expenses at "
-                    f"{resolved_currency} {highest_expense_month_amount:.2f}."
+                    f"{resolved_currency} {peak_amt_str}."
                 ),
             }
         )
@@ -220,7 +364,7 @@ def get_spending_insights(
                 "title": "Average monthly expenses",
                 "description": (
                     f"Across {len(expense_months)} active month(s), average monthly expenses are "
-                    f"{resolved_currency} {average_monthly_expenses:.2f}."
+                    f"{resolved_currency} {avg_amt_str}."
                 ),
             }
         )
@@ -256,14 +400,17 @@ def get_spending_insights(
                 "current_amount": best_curr,
                 "increase_amount": best_diff,
             }
+            diff_str = format_decimal_for_currency(best_diff, resolved_currency)
+            prev_str = format_decimal_for_currency(best_prev, resolved_currency)
+            curr_str = format_decimal_for_currency(best_curr, resolved_currency)
             insights.append(
                 {
                     "code": "category_spending_increase",
                     "title": "Largest monthly category increase",
                     "description": (
-                        f"{best_cat} rose by {resolved_currency} {best_diff:.2f} "
-                        f"from {prev_key} ({resolved_currency} {best_prev:.2f}) "
-                        f"to {curr_key} ({resolved_currency} {best_curr:.2f})."
+                        f"{best_cat} rose by {resolved_currency} {diff_str} "
+                        f"from {prev_key} ({resolved_currency} {prev_str}) "
+                        f"to {curr_key} ({resolved_currency} {curr_str})."
                     ),
                 }
             )

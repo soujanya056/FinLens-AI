@@ -7,7 +7,6 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.models.statement import Transaction
 from app.schemas.categorization import (
@@ -18,6 +17,7 @@ from app.schemas.categorization import (
     UpdateTransactionCategoryRequest,
 )
 from app.schemas.statement import TransactionListResponse, TransactionResponse
+from app.services.analytics.common import CurrencyFilterValidationError
 from app.services.categorization.category_registry import list_categories
 from app.services.categorization_service import (
     CategoryValidationError,
@@ -62,7 +62,6 @@ def get_category_summary_route(
     transaction_type: Literal["debit", "credit"] | None = Query(default=None),
     currency: str | None = Query(default=None, min_length=3, max_length=8),
     db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
 ) -> CategorySummaryResponse:
     """Return SQL-aggregated counts and totals per category."""
     if start_date and end_date and start_date > end_date:
@@ -78,8 +77,12 @@ def get_category_summary_route(
             end_date=end_date,
             transaction_type=transaction_type,
             currency=currency,
-            default_currency=settings.default_currency,
         )
+    except CurrencyFilterValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except CategoryValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -94,6 +97,7 @@ def search_transactions(
     search: str | None = Query(default=None, max_length=120),
     category: str | None = Query(default=None, max_length=64),
     transaction_type: Literal["debit", "credit"] | None = Query(default=None),
+    currency: str | None = Query(default=None, min_length=3, max_length=8),
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
     sort_by: Literal["date", "amount"] = Query(default="date"),
@@ -115,6 +119,7 @@ def search_transactions(
             search=search,
             category=category,
             transaction_type=transaction_type,
+            currency=currency,
             start_date=start_date,
             end_date=end_date,
             sort_by=sort_by,
@@ -122,6 +127,11 @@ def search_transactions(
             page=page,
             page_size=page_size,
         )
+    except CurrencyFilterValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except CategoryValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

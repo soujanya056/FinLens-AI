@@ -6,6 +6,8 @@ import uuid
 
 from pydantic import BaseModel, Field, field_serializer
 
+from app.services.currency.registry import format_decimal_for_currency
+
 
 class CategoryMetadataResponse(BaseModel):
     """Registered transaction category definition."""
@@ -65,4 +67,17 @@ class CategorySummaryResponse(BaseModel):
 
     @field_serializer("total_amount")
     def serialize_decimal(self, value: Decimal) -> str:
-        return f"{value:.2f}"
+        return format_decimal_for_currency(value, self.currency)
+
+    @field_serializer("items")
+    def serialize_items(self, items: list[CategorySummaryItem]) -> list[dict[str, object]]:
+        return [
+            {
+                "category": item.category,
+                "kind": item.kind,
+                "color": item.color,
+                "transaction_count": item.transaction_count,
+                "total_amount": format_decimal_for_currency(item.total_amount, self.currency),
+            }
+            for item in items
+        ]

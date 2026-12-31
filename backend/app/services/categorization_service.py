@@ -14,12 +14,17 @@ from app.schemas.categorization import (
     CategorySummaryItem,
     CategorySummaryResponse,
 )
+from app.services.analytics.common import (
+    CurrencyFilterValidationError,
+    validate_analytics_currency_filter,
+)
 from app.services.categorization.categorizer import get_default_categorizer
 from app.services.categorization.category_registry import (
     OTHER_CATEGORY,
     get_category_meta,
     resolve_category_name,
 )
+from app.services.currency.registry import UNKNOWN_CURRENCY
 
 ZERO = Decimal("0.00")
 
@@ -132,6 +137,7 @@ def list_transactions_filtered(
     search: str | None = None,
     category: str | None = None,
     transaction_type: str | None = None,
+    currency: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     sort_by: str = "date",
@@ -139,12 +145,15 @@ def list_transactions_filtered(
     page: int = 1,
     page_size: int = 25,
 ) -> tuple[list[Transaction], int, int]:
-    """Query paginated transactions with search, category, type, date range, and sorting."""
+    """Query paginated transactions with search, category, type, currency, date range, and sorting."""
     filters = []
     if statement_id is not None:
         filters.append(Transaction.statement_id == statement_id)
     if transaction_type in {"debit", "credit"}:
         filters.append(Transaction.transaction_type == transaction_type)
+    validated_currency = validate_analytics_currency_filter(currency)
+    if validated_currency is not None:
+        filters.append(Transaction.currency == validated_currency)
     if start_date is not None:
         filters.append(Transaction.transaction_date >= start_date)
     if end_date is not None:
@@ -199,7 +208,7 @@ def get_categories_summary(
     end_date: date | None = None,
     transaction_type: str | None = None,
     currency: str | None = None,
-    default_currency: str = "INR",
+    default_currency: str = UNKNOWN_CURRENCY,
 ) -> CategorySummaryResponse:
     """Return SQL-aggregated transaction counts and amounts grouped by category."""
     filters = []
@@ -212,8 +221,9 @@ def get_categories_summary(
     if transaction_type in {"debit", "credit"}:
         filters.append(Transaction.transaction_type == transaction_type)
 
-    if currency:
-        resolved_currency = currency.strip().upper()
+    validated_currency = validate_analytics_currency_filter(currency)
+    if validated_currency is not None:
+        resolved_currency = validated_currency
         filters.append(Transaction.currency == resolved_currency)
     else:
         present = list(
@@ -224,7 +234,8 @@ def get_categories_summary(
             raise CategoryValidationError(
                 f"Multiple currencies found ({joined}). Specify the 'currency' parameter to avoid mixing totals."
             )
-        resolved_currency = present[0] if present else default_currency
+        # Never silently fall back to INR when no matching rows exist.
+        resolved_currency = present[0] if present else UNKNOWN_CURRENCY
 
     cat_expr = func.coalesce(Transaction.category, OTHER_CATEGORY)
     rows = db.execute(

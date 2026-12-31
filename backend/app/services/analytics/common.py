@@ -12,6 +12,13 @@ from app.services.categorization.category_registry import (
     OTHER_CATEGORY,
     TRANSFER_CATEGORIES,
 )
+from app.services.currency.registry import (
+    SUPPORTED_CURRENCIES,
+    UNKNOWN_CURRENCY,
+    get_currency_info,
+    get_decimal_places,
+    is_supported_currency,
+)
 
 ZERO = Decimal("0.00")
 TWO_PLACES = Decimal("0.01")
@@ -21,11 +28,53 @@ class AnalyticsValidationError(ValueError):
     """Raised on invalid date ranges or unsupported mixed-currency aggregation."""
 
 
+class CurrencyFilterValidationError(AnalyticsValidationError):
+    """Raised when an unsupported currency code is passed as a query filter (HTTP 422)."""
+
+
 def quantize_money(value: object) -> Decimal:
     """Convert numeric SQL aggregates cleanly to 2-decimal Decimal without float math."""
     if value is None:
         return ZERO
     return Decimal(str(value)).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+
+
+def quantize_for_currency(value: object, currency: str | None) -> Decimal:
+    """Convert numeric SQL aggregates to currency-specific Decimal precision (0 for JPY, 2 else)."""
+    places = get_decimal_places(currency)
+    quant = Decimal("1") if places == 0 else Decimal(10) ** (-places)
+    if value is None:
+        return Decimal("0").quantize(quant)
+    return Decimal(str(value)).quantize(quant, rounding=ROUND_HALF_UP)
+
+
+def validate_analytics_currency_filter(currency: str | None) -> str | None:
+    """Validate an optional currency query filter against the central registry.
+
+    Accepts all supported ISO currencies plus XXX (unknown) so users can inspect
+    unknown-currency transactions. Rejects everything else with HTTP 422.
+    """
+    if currency is None:
+        return None
+    cleaned = currency.strip().upper()
+    if cleaned == UNKNOWN_CURRENCY or is_supported_currency(cleaned):
+        return cleaned
+    allowed = ", ".join([*(c.code for c in SUPPORTED_CURRENCIES), UNKNOWN_CURRENCY])
+    raise CurrencyFilterValidationError(
+        f"Unsupported currency code '{currency}'. Allowed values: {allowed}."
+    )
+
+
+def build_currency_display_meta(currency_code: str) -> dict[str, object]:
+    """Return display metadata from the central currency registry."""
+    info = get_currency_info(currency_code)
+    return {
+        "currency": info.code,
+        "symbol": info.symbol,
+        "name": info.name,
+        "decimal_places": info.decimal_places,
+        "is_known": info.is_known,
+    }
 
 
 def build_base_filters(
@@ -51,16 +100,16 @@ def resolve_analytics_currency(
     *,
     base_filters: list,
     requested_currency: str | None,
-    default_currency: str,
+    default_currency: str = UNKNOWN_CURRENCY,
 ) -> tuple[str, list[str]]:
     """Prevent silent mixed-currency aggregation across transactions."""
+    validated_request = validate_analytics_currency_filter(requested_currency)
     available = sorted(
         db.scalars(select(Transaction.currency).where(*base_filters).distinct()).all()
     )
 
-    if requested_currency:
-        cleaned = requested_currency.strip().upper()
-        return cleaned, available
+    if validated_request is not None:
+        return validated_request, available
 
     if len(available) > 1:
         raise AnalyticsValidationError(
@@ -68,7 +117,8 @@ def resolve_analytics_currency(
             "Specify the 'currency' query parameter to avoid mixing currencies."
         )
 
-    resolved = available[0] if available else default_currency.upper()
+    # Never silently fall back to INR when no matching rows exist.
+    resolved = available[0] if available else UNKNOWN_CURRENCY
     return resolved, available
 
 
