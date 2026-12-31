@@ -52,7 +52,7 @@ def test_statement_upload_persist_paginate_summary_and_delete(
 
     try:
         csv_content = (
-            "Date,Description,Reference,Debit,Credit,Balance\n"
+            "Date,Description,Reference,Debit (INR),Credit,Balance\n"
             "01-03-2026,SYNTH CAFE,TX-1,150.25,,9849.75\n"
             "02-03-2026,SYNTH SALARY,TX-2,,10000.00,19849.75\n"
             "03-03-2026,SYNTH RENT,TX-3,4500.00,,15349.75\n"

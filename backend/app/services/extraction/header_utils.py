@@ -88,7 +88,7 @@ def normalize_header_text(value: Any) -> str:
     if value is None:
         return ""
     text = str(value).strip().lower()
-    text = text.replace("(inr)", "").replace("(usd)", "").replace("(eur)", "")
+    text = re.sub(r"\(\s*(?:inr|usd|eur|gbp|cad|aud|jpy|sgd)\s*\)", "", text)
     text = re.sub(r"[^a-z0-9]+", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 

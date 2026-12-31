@@ -11,6 +11,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 import xlrd
 from xlrd.biffh import XLRDError
 
+from app.services.currency.detector import detect_statement_currency
 from app.services.extraction.base_parser import (
     BaseStatementParser,
     CorruptedFileError,
@@ -141,6 +142,22 @@ class ExcelStatementParser(BaseStatementParser):
                 row_to_raw_transaction(row, best_mapping, row_number=offset)
             )
 
+        header_and_preamble = [
+            " ".join(str(cell) for cell in row if cell is not None and str(cell).strip())
+            for row in best_rows[: best_header_idx + 1]
+            if not is_row_empty(row)
+        ]
+        currency_detection = detect_statement_currency(
+            header_and_preamble,
+            row_currencies=(r.raw_currency for r in raw_transactions),
+            amount_texts=(
+                str(v)
+                for r in raw_transactions
+                for v in (r.raw_debit, r.raw_credit, r.raw_amount, r.raw_balance)
+                if v is not None
+            ),
+        )
+
         return ParsedStatementResult(
             rows=raw_transactions,
             parser_name=self.parser_name,
@@ -149,5 +166,6 @@ class ExcelStatementParser(BaseStatementParser):
                 "header_row": best_header_idx + 1,
                 "detected_columns": sorted(best_mapping.keys()),
                 "sheet_count": len(sheets),
+                "currency_detection": currency_detection.to_metadata(),
             },
         )

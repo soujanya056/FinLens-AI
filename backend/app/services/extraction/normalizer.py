@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 from typing import Any
 
+from app.services.currency.registry import AMOUNT_CURRENCY_TOKENS, UNKNOWN_CURRENCY
 from app.services.extraction.base_parser import (
     NormalizedTransaction,
     RawTransactionRow,
@@ -31,25 +32,8 @@ DATE_FORMATS = (
 _NUMERIC_DATE_RE = re.compile(r"^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})$")
 MIN_YEAR = 1900
 
-# Currency code for an amount whose currency cannot be determined (ISO 4217 "XXX").
-UNKNOWN_CURRENCY = "XXX"
-
-_CURRENCY_TOKENS = {
-    "US$": "USD",
-    "CA$": "CAD",
-    "C$": "CAD",
-    "RS.": "INR",
-    "RS": "INR",
-    "INR": "INR",
-    "CAD": "CAD",
-    "USD": "USD",
-    "EUR": "EUR",
-    "GBP": "GBP",
-    "₹": "INR",
-    "€": "EUR",
-    "£": "GBP",
-    "$": UNKNOWN_CURRENCY,  # used by CAD, USD and others
-}
+# Currency tokens loaded from the central currency registry.
+_CURRENCY_TOKENS = AMOUNT_CURRENCY_TOKENS
 _TOKEN_PATTERN = "|".join(re.escape(t) for t in sorted(_CURRENCY_TOKENS, key=len, reverse=True))
 _LEADING_CURRENCY_RE = re.compile(rf"^(?:{_TOKEN_PATTERN})", re.IGNORECASE)
 _TRAILING_CURRENCY_RE = re.compile(rf"(?:{_TOKEN_PATTERN})$", re.IGNORECASE)
@@ -338,9 +322,46 @@ def _resolve_direction_and_amounts(
     return None, None, None, None, detected_ccy
 
 
+def _row_currency(
+    row: RawTransactionRow,
+    detected_ccy: str | None,
+    default_currency: str,
+) -> tuple[str, ValidationWarning | None]:
+    """Pick a row's currency; `default_currency` is the confirmed statement currency or XXX."""
+    raw = normalize_optional_text(row.raw_currency, max_length=8)
+    if raw:
+        column = _CURRENCY_TOKENS.get(raw.upper(), UNKNOWN_CURRENCY)
+        if column != UNKNOWN_CURRENCY:
+            return column, None
+        if raw not in {"$", "¥"}:
+            return UNKNOWN_CURRENCY, ValidationWarning(
+                row_number=row.row_number,
+                code="unsupported_currency",
+                message=f"Currency '{raw}' is not supported; stored as unknown (XXX).",
+            )
+        detected_ccy = detected_ccy or UNKNOWN_CURRENCY
+
+    default = default_currency.upper()
+    if detected_ccy is None:
+        return default, None
+    if detected_ccy != UNKNOWN_CURRENCY:
+        return detected_ccy, None
+
+    # A shared symbol takes the statement currency only if that currency uses it.
+    amounts = (row.raw_debit, row.raw_credit, row.raw_amount, row.raw_balance, raw)
+    yen = any("¥" in str(value) for value in amounts if value is not None)
+    if default in ({"JPY"} if yen else {"USD", "CAD", "AUD", "SGD"}):
+        return default, None
+    return UNKNOWN_CURRENCY, ValidationWarning(
+        row_number=row.row_number,
+        code="ambiguous_currency",
+        message=f"'{'¥' if yen else '$'}' does not identify the currency; stored as unknown (XXX).",
+    )
+
+
 def normalize_transactions(
     raw_rows: list[RawTransactionRow],
-    default_currency: str = "INR",
+    default_currency: str = UNKNOWN_CURRENCY,
 ) -> tuple[list[NormalizedTransaction], list[ValidationWarning]]:
     """Normalize and validate extracted raw rows into typed NormalizedTransaction records."""
     normalized: list[NormalizedTransaction] = []
@@ -429,16 +450,9 @@ def normalize_transactions(
                 if detected_ccy in (None, UNKNOWN_CURRENCY):
                     detected_ccy = bal_ccy or detected_ccy
 
-        raw_ccy = normalize_optional_text(row.raw_currency, max_length=8)
-        currency = (raw_ccy or detected_ccy or default_currency).upper()[:8]
-        if currency == UNKNOWN_CURRENCY:
-            warnings.append(
-                ValidationWarning(
-                    row_number=row.row_number,
-                    code="ambiguous_currency",
-                    message="'$' does not identify the currency; stored as unknown (XXX).",
-                )
-            )
+        currency, currency_warning = _row_currency(row, detected_ccy, default_currency)
+        if currency_warning:
+            warnings.append(currency_warning)
         reference_number = normalize_optional_text(row.raw_reference, max_length=128)
 
         fingerprint = compute_transaction_fingerprint(

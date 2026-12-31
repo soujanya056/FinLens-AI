@@ -56,7 +56,7 @@ def test_supported_amounts(raw: str, value: str, marker: str | None, currency: s
         "1e5",
         "100 200",  # two numbers were glued together
         "-100.00-",
-        "A$100.00",  # unsupported currency must not become USD
+        "CHF 100.00",  # unsupported currency must not become USD
         "AED 100.00",
         "A100",
     ],

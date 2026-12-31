@@ -17,6 +17,7 @@ from app.schemas.statement import (
     ValidationWarningSchema,
 )
 from app.services.categorization.categorizer import get_default_categorizer
+from app.services.currency.registry import UNKNOWN_CURRENCY
 from app.services.extraction.base_parser import ExtractionError, ValidationWarning
 from app.services.extraction.normalizer import normalize_transactions
 from app.services.extraction.ocr_service import OCRConfig
@@ -30,6 +31,28 @@ from app.services.file_storage import (
 
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
+
+
+def resolve_statement_currency(
+    detection: dict[str, object] | None,
+) -> tuple[str, ValidationWarning | None]:
+    """Apply only a detected currency. A proposal is reported for confirmation, not applied."""
+    detection = detection or {}
+    code = str(detection.get("code") or UNKNOWN_CURRENCY)
+    if detection.get("status") == "detected":
+        return code, None
+    if code != UNKNOWN_CURRENCY:
+        return UNKNOWN_CURRENCY, ValidationWarning(
+            code="currency_needs_confirmation",
+            message=(
+                f"Currency looks like {code} but is not confirmed; please confirm. "
+                "Stored as unknown (XXX)."
+            ),
+        )
+    return UNKNOWN_CURRENCY, ValidationWarning(
+        code="unknown_currency",
+        message="The statement currency could not be determined; stored as unknown (XXX).",
+    )
 
 
 def _to_warning_schemas(warnings: list[ValidationWarning]) -> list[ValidationWarningSchema]:
@@ -103,11 +126,16 @@ def process_validated_statement(
         parsed = parser.parse(file_path)
         all_warnings.extend(parsed.warnings)
 
+        statement_currency, currency_warning = resolve_statement_currency(
+            parsed.metadata.get("currency_detection")
+        )
         normalized, norm_warnings = normalize_transactions(
             parsed.rows,
-            default_currency=settings.default_currency,
+            default_currency=statement_currency,
         )
         all_warnings.extend(norm_warnings)
+        if currency_warning and any(tx.currency == UNKNOWN_CURRENCY for tx in normalized):
+            all_warnings.append(currency_warning)
 
         # Deterministic duplicate detection against existing persisted transactions
         # without silently deleting legitimate repeated entries.

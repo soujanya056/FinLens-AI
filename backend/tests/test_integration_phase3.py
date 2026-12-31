@@ -51,7 +51,7 @@ def test_phase3_categorization_analytics_and_constraints(
     try:
         # Statement 1: Multi-month INR synthetic data (income, expenses, internal transfer, unknown)
         csv_inr = (
-            "Date,Description,Reference,Debit,Credit,Balance\n"
+            "Date,Description,Reference,Debit (INR),Credit,Balance\n"
             "01-01-2026,NEFT SALARY ACME,SAL-JAN,,50000.00,50000.00\n"
             "05-01-2026,SWIGGY DINNER ORDER,SWG-1,800.00,,49200.00\n"
             "10-01-2026,INTERNAL TRANSFER TO SAVINGS,TRF-1,10000.00,,39200.00\n"

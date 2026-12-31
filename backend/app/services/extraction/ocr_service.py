@@ -152,6 +152,7 @@ class OCRTableResult:
     average_confidence: float | None = None
     stated_closing: Decimal | None = None
     conflicting_closing: bool = False
+    all_lines: list[str] = field(default_factory=list)
 
 
 def resolve_tesseract_path(explicit_cmd: str | None = None) -> str | None:
@@ -952,6 +953,7 @@ def reconstruct_statement_from_words(
         average_confidence=round(avg_conf, 2) if avg_conf is not None else None,
         stated_closing=stated_closing,
         conflicting_closing=conflicting_closing,
+        all_lines=all_lines,
     )
 
 

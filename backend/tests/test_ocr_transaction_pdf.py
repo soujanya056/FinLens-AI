@@ -10,12 +10,13 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import Settings, get_settings
-from app.db.session import get_engine
+from app.db.session import get_engine, get_session_factory
 from app.main import app
+from app.models.statement import Statement
 from app.services.extraction.normalizer import normalize_transactions
 from app.services.extraction.ocr_service import OCRConfig
 from app.services.extraction.pdf_parser import PDFStatementParser
@@ -25,12 +26,30 @@ KNOWN_UPLOAD_PATH = REPO_ROOT / "uploads" / "4492fb5abf264b3bb84ed38c509b380c.pd
 
 
 def _locate_transaction_pdf() -> Path | None:
+    uploads_dir = REPO_ROOT / "uploads"
     for candidate in (
         KNOWN_UPLOAD_PATH,
+        uploads_dir / "transaction.pdf",
         REPO_ROOT / "tests" / "fixtures" / "transaction.pdf",
     ):
         if candidate.is_file():
             return candidate
+
+    # Read-only lookup for UUID-named files uploaded via the API.
+    if _postgres_is_reachable():
+        session = get_session_factory()()
+        try:
+            stored_names = session.scalars(
+                select(Statement.stored_filename)
+                .where(Statement.original_filename == "transaction.pdf")
+                .order_by(Statement.created_at.desc())
+            ).all()
+            for name in stored_names:
+                path = uploads_dir / Path(name).name
+                if path.is_file():
+                    return path
+        finally:
+            session.close()
     return None
 
 
@@ -63,6 +82,11 @@ def test_actual_uploaded_transaction_pdf_ocr_regression(
     normalized, warnings = normalize_transactions(parsed.rows, default_currency="CAD")
     assert len(normalized) == 17
     assert warnings == []
+
+    # A dollar default must not come from location or banking terms: no symbol or code is read.
+    detection = parsed.metadata["currency_detection"]
+    assert (detection["code"], detection["status"]) == ("XXX", "unknown")
+    assert {t.currency for t in normalize_transactions(parsed.rows)[0]} == {"XXX"}
 
     # Ground-truth count verified directly from transaction.pdf:
     # 13 debits (total 1515.63) + 4 credits (total 1442.61)

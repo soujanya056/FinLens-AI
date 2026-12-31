@@ -9,8 +9,10 @@ from app.services.extraction.normalizer import parse_decimal_amount
 from app.services.extraction.statement_period import find_periods, month_day
 
 _MONEY = (
-    r"(?:[(+-]\s*)?(?:(?:US\$|CA\$|C\$|Rs\.?|INR|USD|CAD|[₹$£€])\s*)?-?\s*"
-    r"\d[\d,]*\.\d{2}\)?(?:\s*(?:CR|DR)\b)?"
+    # Whole numbers are accepted only for yen; otherwise a year or day would read as money.
+    r"(?:[(+-]\s*)?(?:(?:JP¥|JPY|¥)\s*-?\s*\d[\d,]*(?:\.\d{1,2})?"
+    r"|(?:(?:US\$|CA\$|C\$|AU\$|A\$|SG\$|S\$|Rs\.?|INR|USD|EUR|GBP|CAD|AUD|SGD|[₹$£€])\s*)?-?\s*"
+    r"\d[\d,]*\.\d{2})\)?(?:\s*(?:CR|DR)\b)?"
 )
 _STATED_CLOSING_RE = re.compile(
     r"(?:(?:closing|ending)\s*balance|balance\s*(?:on|as\s*of|as\s*at)\s*"

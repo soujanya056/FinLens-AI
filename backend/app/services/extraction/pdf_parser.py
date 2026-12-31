@@ -7,6 +7,7 @@ from typing import Any
 
 import pdfplumber
 
+from app.services.currency.detector import detect_statement_currency
 from app.services.extraction.base_parser import (
     BaseStatementParser,
     CorruptedFileError,
@@ -35,7 +36,7 @@ _DATE_PREFIX_RE = re.compile(
     r"^\s*(?P<date>\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})\s+(?P<rest>.+?)\s*$"
 )
 _MONEY_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9.,/])(?:[-+−]\s?)?(?:(?:US\$|CA\$|C\$|₹|Rs\.?|INR|USD|CAD|\$|€|£)\s?)?"
+    r"(?<![A-Za-z0-9.,/])(?:[-+−]\s?)?(?:(?:US\$|CA\$|C\$|AU\$|A\$|SG\$|S\$|JP¥|₹|Rs\.?|INR|USD|EUR|GBP|CAD|AUD|JPY|SGD|\$|€|£|¥)\s?)?"
     r"\(?-?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?\)?"
     r"(?!\d|[.,]\d)(?:-(?!\S))?(?:\s*(?:DR|CR)\b\.?)?",
     re.IGNORECASE,
@@ -269,6 +270,16 @@ class PDFStatementParser(BaseStatementParser):
                     ocr_result.opening_balance,
                 )
             )
+            currency_detection = detect_statement_currency(
+                ocr_result.all_lines,
+                row_currencies=(r.raw_currency for r in ocr_result.rows),
+                descriptions=(r.raw_description for r in ocr_result.rows),
+                amount_texts=(
+                    v
+                    for r in ocr_result.rows
+                    for v in (r.raw_debit, r.raw_credit, r.raw_amount, r.raw_balance)
+                ),
+            )
             return ParsedStatementResult(
                 rows=ocr_result.rows,
                 parser_name=self.parser_name,
@@ -283,6 +294,7 @@ class PDFStatementParser(BaseStatementParser):
                     "low_confidence_rows": ocr_result.low_confidence_rows,
                     "opening_balance": ocr_result.opening_balance,
                     "closing_balance": ocr_result.closing_balance,
+                    "currency_detection": currency_detection.to_metadata(),
                 },
             )
 
@@ -310,6 +322,19 @@ class PDFStatementParser(BaseStatementParser):
         # Case 3: Pure text-based PDF (no scanned pages)
         if not scanned_page_indices:
             if text_rows:
+                all_text_lines = [
+                    line for _, page_text in text_by_page for line in page_text.splitlines() if line.strip()
+                ]
+                currency_detection = detect_statement_currency(
+                    all_text_lines,
+                    row_currencies=(r.raw_currency for r in text_rows),
+                    descriptions=(r.raw_description for r in text_rows),
+                    amount_texts=(
+                        v
+                        for r in text_rows
+                        for v in (r.raw_debit, r.raw_credit, r.raw_amount, r.raw_balance)
+                    ),
+                )
                 return ParsedStatementResult(
                     rows=text_rows,
                     parser_name=self.parser_name,
@@ -322,6 +347,7 @@ class PDFStatementParser(BaseStatementParser):
                         "ocr_pages": [],
                         "opening_balance": text_open,
                         "closing_balance": text_close,
+                        "currency_detection": currency_detection.to_metadata(),
                     },
                 )
             raise MissingColumnsError(
@@ -362,6 +388,20 @@ class PDFStatementParser(BaseStatementParser):
 
         opening_balance = text_open if text_open is not None else ocr_open
         closing_balance = ocr_close if ocr_close is not None else text_close
+        mixed_lines = [
+            *(line for _, page_text in text_by_page for line in page_text.splitlines() if line.strip()),
+            *ocr_result.all_lines,
+        ]
+        currency_detection = detect_statement_currency(
+            mixed_lines,
+            row_currencies=(r.raw_currency for r in combined),
+            descriptions=(r.raw_description for r in combined),
+            amount_texts=(
+                v
+                for r in combined
+                for v in (r.raw_debit, r.raw_credit, r.raw_amount, r.raw_balance)
+            ),
+        )
 
         return ParsedStatementResult(
             rows=combined,
@@ -377,5 +417,6 @@ class PDFStatementParser(BaseStatementParser):
                 "low_confidence_rows": low_conf_rows,
                 "opening_balance": opening_balance,
                 "closing_balance": closing_balance,
+                "currency_detection": currency_detection.to_metadata(),
             },
         )

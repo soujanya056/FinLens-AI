@@ -4,6 +4,7 @@ import csv
 import io
 from pathlib import Path
 
+from app.services.currency.detector import detect_statement_currency
 from app.services.extraction.base_parser import (
     BaseStatementParser,
     CorruptedFileError,
@@ -103,6 +104,22 @@ class CSVStatementParser(BaseStatementParser):
                 )
             )
 
+        header_and_preamble = [
+            " ".join(cell for cell in row if cell)
+            for row in all_rows[: header_idx + 1]
+            if not is_row_empty(row)
+        ]
+        currency_detection = detect_statement_currency(
+            header_and_preamble,
+            row_currencies=(r.raw_currency for r in raw_transactions),
+            amount_texts=(
+                str(v)
+                for r in raw_transactions
+                for v in (r.raw_debit, r.raw_credit, r.raw_amount, r.raw_balance)
+                if v is not None
+            ),
+        )
+
         return ParsedStatementResult(
             rows=raw_transactions,
             parser_name=self.parser_name,
@@ -112,5 +129,6 @@ class CSVStatementParser(BaseStatementParser):
                 "delimiter": delimiter,
                 "header_row": header_idx + 1,
                 "detected_columns": sorted(mapping.keys()),
+                "currency_detection": currency_detection.to_metadata(),
             },
         )
